@@ -13,6 +13,7 @@ import android.content.res.Configuration
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
@@ -112,6 +113,7 @@ class MainActivity : Activity() {
     private lateinit var tabList: LinearLayout
     private lateinit var tabScroll: ScrollView
     private lateinit var dropIndicator: View
+    private lateinit var dropLabel: TextView
     private lateinit var tabHeader: LinearLayout
     private lateinit var tabHeaderLabel: View
     private lateinit var starButton: View
@@ -311,13 +313,30 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(4), 0, dp(4), dp(12))
         }
-        // Shows where a dragged tab will land: a line between rows, or a box around the tab or group it joins.
+        // Shows where a dragged tab will land: a line between rows, or a box around the tab or group it joins,
+        // with a label saying what the drop does to its group.
         dropIndicator = View(this).apply { visibility = View.GONE }
+        dropLabel = TextView(this).apply {
+            visibility = View.GONE
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            setSingleLine()
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Palette.ACCENT)
+            }
+        }
         tabScroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             addView(FrameLayout(context).apply {
                 addView(tabList, MATCH_PARENT, WRAP_CONTENT)
                 addView(dropIndicator, FrameLayout.LayoutParams(MATCH_PARENT, dp(2)))
+                addView(dropLabel, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.END or Gravity.TOP).apply {
+                    marginEnd = dp(8)
+                })
             })
             setOnDragListener(TabDragListener())
         }
@@ -732,12 +751,12 @@ class MainActivity : Activity() {
                         event.y > tabScroll.height - edge -> tabScroll.scrollBy(0, dp(TAB_DRAG_SCROLL_DP))
                     }
                     val target = dropTarget(event.y.toInt() + tabScroll.scrollY)
-                    val changes = target != null && dragMoved && TabGroups.drop(tabs.map { it.slot() }, tabs.indexOf(tab), target, "") != null
-                    showDropIndicator(if (changes) target else null)
+                    val effect = target?.takeIf { dragMoved }?.let { TabGroups.effect(tabs.map { t -> t.slot() }, tabs.indexOf(tab), it) }
+                    showDropIndicator(target, effect)
                 }
                 DragEvent.ACTION_DRAG_EXITED -> {
                     dragMoved = true
-                    showDropIndicator(null)
+                    showDropIndicator(null, null)
                 }
                 DragEvent.ACTION_DROP -> if (dragMoved) dropTarget(event.y.toInt() + tabScroll.scrollY)?.let { dropTab(tab, it) }
                 DragEvent.ACTION_DRAG_ENDED -> finishTabDrag(tab)
@@ -753,7 +772,12 @@ class MainActivity : Activity() {
         return TabGroups.dropAt(renderedRows, spans, y)
     }
 
-    private fun showDropIndicator(target: TabDrop?) {
+    /**
+     * Draws where the dragged tab lands and what that does: a box around the tab or header it groups with,
+     * otherwise a line, indented when the tab ends up in a group. A label spells out the effect.
+     */
+    private fun showDropIndicator(target: TabDrop?, effect: DropEffect?) {
+        val box = (target is TabDrop.Onto || target is TabDrop.IntoGroup) && (effect is DropEffect.Join || effect == DropEffect.NewGroup)
         val rowIndex = when (target) {
             null -> -1
             // Before a group's first tab means above the group's header.
@@ -765,26 +789,53 @@ class MainActivity : Activity() {
             TabDrop.End -> renderedRows.lastIndex
         }
         val row = tabList.getChildAt(rowIndex)
-        if (target == null || row == null) {
+        if (target == null || effect == null || row == null) {
             dropIndicator.visibility = View.GONE
+            dropLabel.visibility = View.GONE
             return
         }
-        val box = target is TabDrop.Onto || target is TabDrop.IntoGroup
-        dropIndicator.layoutParams = FrameLayout.LayoutParams(MATCH_PARENT, if (box) row.height else dp(2))
+        val inGroup = effect is DropEffect.Join || (effect == DropEffect.Move && dragTab?.group != null)
+        val indent = if (box || !inGroup || tabDisplay == TabDisplay.ICON) 0 else dp(GROUP_INDENT_DP)
+        dropIndicator.layoutParams = FrameLayout.LayoutParams(MATCH_PARENT, if (box) row.height else dp(2)).apply {
+            leftMargin = tabList.paddingLeft + indent
+            rightMargin = tabList.paddingRight
+        }
         dropIndicator.background = if (box) {
             GradientDrawable().apply {
                 cornerRadius = dp(4).toFloat()
+                setColor((Palette.ACCENT and 0xFFFFFF) or (DROP_BOX_FILL_ALPHA shl 24))
                 setStroke(dp(2), Palette.ACCENT)
             }
         } else {
             ColorDrawable(Palette.ACCENT)
         }
-        dropIndicator.translationY = when {
+        val top = when {
             box -> row.top
             target is TabDrop.Before -> row.top - dp(1)
             else -> row.bottom - dp(1)
-        }.toFloat()
+        }
+        dropIndicator.translationY = top.toFloat()
         dropIndicator.visibility = View.VISIBLE
+        showDropLabel(effect, top + (if (box) row.height else dp(2)) / 2)
+    }
+
+    /** The label for a drop, centered on [centerY]; left out on the icon rail, which has no room for text. */
+    private fun showDropLabel(effect: DropEffect, centerY: Int) {
+        if (tabDisplay == TabDisplay.ICON) {
+            dropLabel.visibility = View.GONE
+            return
+        }
+        fun name(id: String) = groups.firstOrNull { it.id == id }?.name.orEmpty()
+        dropLabel.text = when (effect) {
+            DropEffect.Move -> getString(R.string.drop_move)
+            DropEffect.NewGroup -> getString(R.string.new_group)
+            is DropEffect.Join -> getString(R.string.drop_join, name(effect.group))
+            is DropEffect.Leave -> getString(R.string.drop_leave, name(effect.group))
+        }
+        dropLabel.maxWidth = tabList.width * 3 / 4
+        dropLabel.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        dropLabel.translationY = (centerY - dropLabel.measuredHeight / 2).coerceAtLeast(0).toFloat()
+        dropLabel.visibility = View.VISIBLE
     }
 
     /** Moves the tab to the drop target, joining, leaving or creating a group as [TabGroups.drop] decides. */
@@ -797,7 +848,7 @@ class MainActivity : Activity() {
 
     private fun finishTabDrag(tab: BrowserTab) {
         dragTab = null
-        showDropIndicator(null)
+        showDropIndicator(null, null)
         renderTabs()
         if (dragMoved) {
             persist()
@@ -2245,6 +2296,7 @@ class MainActivity : Activity() {
         const val PINNED_GAP_DP = 8
         const val TAB_SCROLL_MARGIN_DP = 8
         const val GROUP_INDENT_DP = 12
+        const val DROP_BOX_FILL_ALPHA = 0x33
         const val GROUP_ITEMS = 1
         const val GROUP_ACTIONS = 2
     }

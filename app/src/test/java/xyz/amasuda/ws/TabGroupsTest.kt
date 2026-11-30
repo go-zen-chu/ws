@@ -112,6 +112,26 @@ class TabGroupsTest {
     }
 
     @Test
+    fun theEffectSaysWhetherADropMovesJoinsMakesOrLeavesAGroup() {
+        assertEquals(DropEffect.Move, TabGroups.effect(slots, 1, TabDrop.Onto(2)))
+        assertEquals(DropEffect.Move, TabGroups.effect(slots, 2, TabDrop.IntoGroup("a")))
+        assertEquals(DropEffect.Join("a"), TabGroups.effect(slots, 3, TabDrop.Onto(1)))
+        assertEquals(DropEffect.Join("b"), TabGroups.effect(slots, 3, TabDrop.After(4)))
+        assertEquals(DropEffect.Join("b"), TabGroups.effect(slots, 1, TabDrop.IntoGroup("b")))
+        assertEquals(DropEffect.NewGroup, TabGroups.effect(slots, 4, TabDrop.Onto(3)))
+        assertEquals(DropEffect.Leave("a"), TabGroups.effect(slots, 1, TabDrop.After(2)))
+        // Above a group's first tab is above its header, so the tab leaves the group.
+        assertEquals(DropEffect.Leave("a"), TabGroups.effect(slots, 2, TabDrop.Before(1)))
+    }
+
+    @Test
+    fun theEffectIsAMoveForPinnedTabsAndNullWhenNothingChanges() {
+        assertEquals(DropEffect.Move, TabGroups.effect(slots, 3, TabDrop.Onto(0)))
+        assertNull(TabGroups.effect(slots, 3, TabDrop.Onto(3)))
+        assertNull(TabGroups.effect(slots, 4, TabDrop.IntoGroup("b")))
+    }
+
+    @Test
     fun removingATabFromTheMiddleOfAGroupMovesItAfterTheGroup() {
         val three = listOf(TabSlot(false, "a"), TabSlot(false, "a"), TabSlot(false, "a"), TabSlot(false, null))
         val placed = TabGroups.removeFromGroup(three, 0)
