@@ -66,7 +66,7 @@ wide (DeX)                                    compact (phone)
 
 ### Tab groups
 
-- A **group** is a named, collapsible set of adjacent tabs, drawn as a header (▾ name · count) with its tabs indented under it. Groups are saved per session (`groups`)
+- A **group** is a named, collapsible set of adjacent tabs, drawn as a header (▾ name, with the tab count in a circle at its right end that stays visible when a long name is cut short) with its tabs indented under it. Groups are saved per session (`groups`)
 - **Drag and drop** decides grouping (`TabGroups.drop`), with a blue box or line showing the result:
   - onto the middle of a tab: joins its group, or makes a new group "Group N" with it
   - onto the lower half of a group's header: becomes the group's first tab
@@ -388,6 +388,7 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 
 ### Done
 
+- [x] A group's tab count in a circle at the right end of its header
 - [x] New tab and tab display removed from the menu ⋮ (the tab list has them)
 - [x] Larger toolbar icons, a magnifier for search tabs, search / pin removed from the menu ⋮
 - [x] Long-press back / forward to jump several pages at once
@@ -455,3 +456,4 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-11-17 | The menu ⋮ has no new tab / tab display items either | They belong to the tab list (+ and the tab's long-press menu), so the menu only repeated them |
 | 2026-11-23 | Pinch and Ctrl + wheel change the text size (`textZoom`), and pinching no longer zooms the page | Page zoom on a desktop-UA page shrinks the wide layout instead of making it readable, and only the text size is saved per tab. Pages' own pinch gestures are given up for this |
 | 2026-11-23 | Autosave sessions expire 90 days after they were last used; user-named sessions never do | Every switch away from unsaved tabs adds one, so `session.named` would grow forever. ws keeps no browsing history of its own (back / forward lives in each WebView's memory), so autosaves are the only thing that piles up |
+| 2026-11-30 | A group's tab count is a circled badge at the header's right end, and the name is cut short before it | Next to the name the count read as part of it, and a long name pushed it out of view |
