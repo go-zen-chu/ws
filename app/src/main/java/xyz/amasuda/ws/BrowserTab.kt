@@ -1,5 +1,6 @@
 package xyz.amasuda.ws
 
+import android.view.View
 import android.webkit.WebView
 
 /** A tab. The WebView is created lazily, so restored sessions only load the tab you look at. */
@@ -11,6 +12,9 @@ class BrowserTab(
     var group: String? = null,
 ) {
     var webView: WebView? = null
+
+    /** The page's last snapshot, covering [webView] while it loads again after the app or its renderer was ended. */
+    var snapshot: View? = null
 
     /** The page's input mode as its script last reported it; not saved, since every page starts visual. */
     var inputMode: InputMode = InputMode.VISUAL
