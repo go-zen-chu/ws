@@ -60,5 +60,7 @@ class KeyboardWatcher(context: Context, private val onChange: (Boolean) -> Unit)
     override fun onInputDeviceChanged(deviceId: Int) = refresh()
 
     private fun read(): Boolean =
-        HardwareKeyboard.isConnected(inputManager.inputDeviceIds.mapNotNull { inputManager.getInputDevice(it) }.map(HardwareKeyboard::describe))
+        HardwareKeyboard.isConnected(
+            inputManager.inputDeviceIds.toList().mapNotNull { inputManager.getInputDevice(it) }.map(HardwareKeyboard::describe),
+        )
 }
