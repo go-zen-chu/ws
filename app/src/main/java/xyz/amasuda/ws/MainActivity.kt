@@ -13,7 +13,6 @@ import android.content.res.Configuration
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
