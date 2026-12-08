@@ -67,7 +67,7 @@ wide (DeX)                                    compact (phone)
 ### Tab groups
 
 - A **group** is a named, collapsible set of adjacent tabs, drawn as a header (▾ name, with the tab count in a circle at its right end that stays visible when a long name is cut short) with its tabs indented under it. Groups are saved per session (`groups`)
-- **Drag and drop** decides grouping (`TabGroups.drop`), with a blue box or line showing the result:
+- **Drag and drop** decides grouping (`TabGroups.drop`). While dragging, the list shows the result before release (`TabGroups.effect`): a filled blue box around the tab or header it groups with, otherwise a blue line that is indented when the tab ends up in a group and full width when it does not. A label at the right end says what happens: Move / New group / Add to <group> / Remove from <group> (no label on the icon rail). Dropping onto a tab of its own group is just a move, so it shows a line:
   - onto the middle of a tab: joins its group, or makes a new group "Group N" with it
   - onto the lower half of a group's header: becomes the group's first tab
   - between two tabs of the same group: joins it; anywhere else (including the upper half of a header): leaves its group
@@ -395,6 +395,7 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 
 - [x] Reopening ws after Android ended it shows a snapshot of the page at once while the page reloads
 - [x] A group's tab count in a circle at the right end of its header
+- [x] The drag indicator says whether a drop moves the tab or groups it
 - [x] New tab and tab display removed from the menu ⋮ (the tab list has them)
 - [x] Larger toolbar icons, a magnifier for search tabs, search / pin removed from the menu ⋮
 - [x] Long-press back / forward to jump several pages at once
@@ -464,3 +465,4 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-11-23 | Autosave sessions expire 90 days after they were last used; user-named sessions never do | Every switch away from unsaved tabs adds one, so `session.named` would grow forever. ws keeps no browsing history of its own (back / forward lives in each WebView's memory), so autosaves are the only thing that piles up |
 | 2026-12-07 | Show a snapshot (screenshot) of the page while a tab reloads after Android ended ws in the background, instead of serving pages from the HTTP cache or a saved web archive | The reload comes from the process being killed, so in-memory pages are gone. Cached HTML (`LOAD_CACHE_ELSE_NETWORK`) would be stale and interactive, with old CSRF tokens and data; an archive needs file access. A picture is instant, cannot be acted on by mistake, and is replaced by the live page as soon as it is drawn |
 | 2026-11-30 | A group's tab count is a circled badge at the header's right end, and the name is cut short before it | Next to the name the count read as part of it, and a long name pushed it out of view |
+| 2026-11-30 | While dragging a tab, a label (Move / New group / Add to / Remove from) and the line's indent show what the drop does to its group; a box only when it really groups | Inside a group a box and a line looked alike, and nothing showed whether a line at a group's edge kept the tab in the group. Text is unambiguous, and the indent matches how grouped tabs are drawn |

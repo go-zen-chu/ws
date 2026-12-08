@@ -18,7 +18,7 @@
     <string name="home_tagline">Galaxy DeX のための開発ワークスペース</string>
     <string name="section_resume">セッションを再開</string>
     <string name="section_tips">ヒント</string>
-    <string name="home_tips">リンクを新しいタブで開く：長押し / 右クリック →「新しいタブで開く」。Ctrl+クリックか中クリックでバックグラウンドのタブ、Ctrl+Shift+クリックで新しいタブに切り替えて開きます。\nlocalhost:3000 のように入力すると Termux で動かしている開発サーバーをタブで開けます。\nスターは右上の ★ から開いたり編集したりできます。セッションはメニュー ⋮ の中にあります。\nタブは長押しして上下にドラッグすると移動できます。別のタブの上に落とすとグループになり、グループの見出しに落とすとそのグループに入ります。動かさずに離す（または右クリック）と、固定・グループ・タブの表示を変えるメニューが出ます。\nグループの見出しをタップすると折りたたみ、長押し / 右クリックで名前の変更や解除ができます。\nページの一番上で下に引くと再読み込みします。</string>
+    <string name="home_tips">リンクを新しいタブで開く：長押し / 右クリック →「新しいタブで開く」。Ctrl+クリックか中クリックでバックグラウンドのタブ、Ctrl+Shift+クリックで新しいタブに切り替えて開きます。\nlocalhost:3000 のように入力すると Termux で動かしている開発サーバーをタブで開けます。\nスターは右上の ★ から開いたり編集したりできます。セッションはメニュー ⋮ の中にあります。\nタブは長押しして上下にドラッグすると移動できます。別のタブの上に落とすとグループになり、グループの見出しに落とすとそのグループに入ります。落とすと何が起きるかはラベルで表示されます。動かさずに離す（または右クリック）と、固定・グループ・タブの表示を変えるメニューが出ます。\nグループの見出しをタップすると折りたたみ、長押し / 右クリックで名前の変更や解除ができます。\nページの一番上で下に引くと再読み込みします。</string>
     <string name="opened_in_background">バックグラウンドのタブで開きました</string>
     <string name="open_in_new_tab">新しいタブで開く</string>
     <string name="open_in_background_tab">バックグラウンドのタブで開く</string>
@@ -124,6 +124,9 @@
     <string name="expand_group">展開する</string>
     <string name="ungroup">グループを解除</string>
     <string name="close_group">グループを閉じる</string>
+    <string name="drop_move">移動</string>
+    <string name="drop_join">%1$s に追加</string>
+    <string name="drop_leave">%1$s から外す</string>
     <string name="group_default_name">グループ %1$d</string>
     <plurals name="tab_count">
         <item quantity="other">%d タブ</item>
