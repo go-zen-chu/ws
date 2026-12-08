@@ -59,7 +59,7 @@ wide (DeX)                                    compact (phone)
 - **Move**: long-press a tab and drag it up or down (touch or mouse). A blue line shows where it will land, and the list scrolls at its edges. Releasing without moving opens the tab menu (right-click opens it directly)
 - **Tab menu**: pin / unpin, add to group (new or existing) / remove from group, tab display, close
 - **Pinned tabs** stay at the top of the list, always show their icon and have no × (Ctrl+W still closes them). They are never grouped, can be reordered among themselves but not mixed with the others; new tabs never land among them. Pinning is saved with the tab in the session
-- **Tab display** (menu ⋮ or the tab menu → "Tab display"): icon and title (default) / title only / icon only. Icon only narrows the list to a 48dp rail of icons without × (and without resizing). Saved per session (`tabDisplay`), so each workspace can look different
+- **Tab display** (the tab menu → "Tab display"): icon and title (default) / title only / icon only. Icon only narrows the list to a 48dp rail of icons without × (and without resizing). Saved per session (`tabDisplay`), so each workspace can look different
 - **Icons** are the page's favicon, cached per host in `cacheDir/favicons/<host>.png` (`FaviconStore`) so restored, not-yet-loaded tabs have one. Without one, the host's first letter is shown (⌂ for Home)
 - **Tooltips** show the title and URL, since icon-only tabs hide the title
 - **Search tabs** (the magnifier at the top of the tab list or Ctrl+Shift+A): every word must appear in the title or URL, ignoring case. Enter opens the first match
@@ -192,8 +192,9 @@ wide (DeX)                                    compact (phone)
 ### Sessions
 
 - Open tabs are always saved and restored at launch (only the tab shown is loaded)
+- When Android has ended ws (or a page's renderer) in the background, the tab shown comes back with a **snapshot** of what was on screen while the page loads again behind it; the snapshot goes away once the live page is drawn, or at the first touch, wheel or key. Snapshots are taken in `onStop` for the tab shown, kept for 14 days (at most 20), and skipped when the page area is now a different size (e.g. phone vs DeX)
 - A session saved under a name keeps receiving later changes automatically (= a workspace)
-- Switching away from unsaved tabs keeps them as "Autosave …" so no work is lost
+- Switching away from unsaved tabs keeps them as "Autosave …" so no work is lost. An autosave unused for 90 days is deleted at launch (`Session.pruneAutosaves`); the one open is kept, and saving or renaming it makes it an ordinary session that never expires. Autosaves from before this rule have no `autosave` flag and stay until deleted by hand
 - Sessions are in the menu ⋮ → "Sessions": the current one is checked (an unsaved one shows as "Unsaved · N tabs"; picking it saves it), pick another to switch, plus "Save session", "New session" and "Manage sessions…" (open, add its tabs, rename, delete). Home also lists sessions to resume
 - Text size is per tab and saved with the tab in the session (it comes back on restore, when switching sessions and when reopening a closed tab)
 
@@ -201,14 +202,15 @@ wide (DeX)                                    compact (phone)
 
 - `WebSettings.textZoom` enlarges or shrinks only the text (the layout width stays)
 - Steps: 50 / 67 / 75 / 80 / 90 / 100 / 110 / 125 / 150 / 175 / 200 / 250 / 300% (the same as Chrome's zoom levels)
-- Change it with the shortcuts or menu → "Text size: N%". A toast shows the new value
+- Change it with the shortcuts or menu → "Text size: N%", by pinching the page (touch screen or touchpad; one step each time the fingers spread or close by 25%, `PinchSteps`), or with Ctrl + mouse wheel. A toast shows the new value
+- A pinch never zooms the page itself: from the second finger on, ws takes the touch and the page sees it cancelled. Pages with their own pinch (maps, image viewers) therefore do not get it
 - Tabs opened from a page (a link's "Open in new tab", `target=_blank`, background tabs) inherit the opener's text size. A new tab from Ctrl+T is 100%
 
 ### Look
 
 - A VS Code-like dark theme (`Palette`)
 - Icons are characters for now (☰ ← → ⟳ ★ ⛶ >_ ⋮) at 20sp; search tabs is a vector drawable (`ic_search`) since no font has a clear search glyph
-- The menu ⋮ leaves out tab operations the tab list already has (search, pin / unpin); their shortcuts still work
+- The menu ⋮ leaves out tab operations the tab list already has (new tab, search, pin / unpin, groups, tab display); their shortcuts still work. Only "Reopen closed tab" stays, as it has no button
 
 ## Architecture
 
@@ -228,12 +230,14 @@ wide (DeX)                                    compact (phone)
 | `Tabs.kt` | `TabDisplay` (tab list look), `TabOrder` (pinned-tab rules), `TabSearch`, `Favicons` / `FaviconStore` (per-host favicon cache) |
 | `TabGroups.kt` | `TabGroup`, and `TabGroups`: the rows of the tab list, drop targets and where a dropped tab lands, keeping groups together |
 | `Star.kt` | `Star` and `StarStore`, the default stars, migration from the old `sites` |
+| `PageSnapshots.kt` | `PageSnapshots` (snapshot keys, age and size rules, pruning) and `PageSnapshotStore` (JPEGs in the cache directory, written off the main thread) |
 | `Session.kt` | `TabState` / `Session` (tabs, active tab, tab display) and `SessionStore` (the current session + named sessions), `TextZoom` (text size steps) |
 | `Shortcuts.kt` | `KeyBinding` / `ShortcutAction` / `Keymap` and `KeymapStore` |
 | `PullToRefresh.kt` | `PullToRefresh` (injected script that says whether a touch may pull) and `PullGesture` (decides when a pull reloads) |
 | `LinkHints.kt` | `InputMode` (visual / insert) and `LinkHints`: the injected script for F / Shift+F link hints and the modes, and the label generator it calls through `wsHints` |
 | `SettingsBackup.kt` | `SettingsBackup`: the exported settings file (shortcuts and stars) and its validation |
 | `History.kt` | `History`: the back / forward lists shown on long-pressing ← / → |
+| `ZoomGestures.kt` | `PinchSteps` (pinch → text size steps) and `WheelZoom` (Ctrl + wheel → steps) |
 | `UserScript.kt` | `UserScriptMeta` (the `==UserScript==` block), `RunAt`, `GmApi` (grants), `UrlPatterns` (`@match` / `@include`), `UserScript` (an installed script with its requires and resources, `@connect` checks) |
 | `UserScriptStore.kt` | `UserScriptRepository`, `UserScriptStore` (scripts and values as files) and `UserScriptInstaller` (downloads a script with its `@require` / `@resource`) |
 | `UserScriptHttp.kt` | `HttpFetcher` / `UrlConnectionFetcher` (requests outside the page, with the WebView's cookies through `CookieJar`), `XhrRequest` (a `GM_xmlhttpRequest` call and its answer) |
@@ -247,7 +251,7 @@ wide (DeX)                                    compact (phone)
 | Key | Contents |
 | --- | --- |
 | `stars` | Array of `Star`. When absent, migrated from the old `sites` key (then removed), or the defaults |
-| `session.current` | The session restored at launch: `{"name", "active", "savedAt", "tabDisplay", "groups", "tabs"}`. Tabs are `{"url", "title", "textZoom", "pinned", "group"}` (`textZoom` is omitted at 100%, `pinned` when false, `group` when ungrouped; a missing `tabDisplay` means icon and title). Groups are `{"id", "name", "collapsed"}` (`groups` is omitted when empty, `collapsed` when false) |
+| `session.current` | The session restored at launch: `{"name", "active", "savedAt", "tabDisplay", "groups", "tabs"}`. Tabs are `{"url", "title", "textZoom", "pinned", "group"}` (`textZoom` is omitted at 100%, `pinned` when false, `group` when ungrouped; a missing `tabDisplay` means icon and title). Groups are `{"id", "name", "collapsed"}` (`groups` is omitted when empty, `collapsed` when false). `"autosave": true` marks a session ws named itself (omitted otherwise) |
 | `session.named` | Array of named sessions (newest first) |
 | `keymap` | Only the shortcuts changed from the defaults (`{"ACTION": ["keyCode:modifiers", …]}`), so new actions get their defaults |
 | `desktop_mode` / `fullscreen` | Display settings |
@@ -255,6 +259,7 @@ wide (DeX)                                    compact (phone)
 | `sidebar_width` | Sidebar width (dp). Fitted to the window with `SidebarWidth.clamp` when shown |
 
 Favicons are not in SharedPreferences: they are PNGs in `cacheDir/favicons/` (one per host), which Android may clear at any time; they come back on the next visit.
+Page snapshots are JPEGs in `cacheDir/snapshots/`, named by the SHA-256 of the URL; the file time is the capture time.
 
 User scripts are not in SharedPreferences either, since they and their `@require`s can be large: `filesDir/userscripts/<id>.json` holds a script (`{"format": "ws-userscript", "version": 1, "source", "requires": [code…], "resources": {name: {"url", "mimeType", "base64"}}, "sourceUrl", "enabled", "approvedHosts", "installedAt", "updatedAt"}`) and `<id>.values.json` its `GM_setValue` values. The id is a name-based UUID of `@namespace` + `@name`. Files are written to a `.tmp` and renamed.
 
@@ -269,6 +274,7 @@ User scripts are not in SharedPreferences either, since they and their `@require
 - **Link hints**: the script's capture-phase `keydown` listener starts hint mode, gets labels synchronously from `HintBridge.labels()` and draws them in a closed shadow root (so page CSS does not touch them). Shift+F hands the URL to `HintBridge.openInNewTab()`, which only accepts http(s) URLs from the visible tab within 1.5 s of a key press
 - **Sidebar**: `body` (a FrameLayout) stacks the content, the scrim (compact only) and the sidebar. On wide the content's left margin is the sidebar width. The margin is applied by reassigning the LayoutParams (only mutating `marginStart` is not re-resolved after the first layout, which left a blank strip when the sidebar was hidden)
 - **Renderer crash**: `onRenderProcessGone` destroys that tab's WebView and recreates it when the tab is shown again
+- **Page snapshots**: `onStop` → `saveSnapshot()` draws the shown WebView (shifted by its scroll position) into a bitmap that `PageSnapshotStore` writes on a background thread. When `activate` creates a WebView, `coverWithSnapshot` puts the stored picture in an `ImageView` above it (`BrowserTab.snapshot`); `onPageFinished` → `postVisualStateCallback` removes it once the new page is drawn
 - **Other apps**: the external browser and Termux open in an adjacent window with `FLAG_ACTIVITY_LAUNCH_ADJACENT`. `intent://` URLs lose their component / selector and are limited to BROWSABLE
 
 ### Build and distribution
@@ -334,6 +340,7 @@ scripts/install.sh release      # install the latest GitHub Release as ws
 - [ ] Does ws start maximized on DeX (`dex.launchwidth/launchheight = 0`)?
 - [ ] How does full screen (hidden system bars) behave in a DeX window, and with the taskbar?
 - [ ] Do tabs avoid reloading when switching between phone and DeX?
+- [ ] Galaxy: after ws was ended in the background, does reopening it show the snapshot at once and swap to the live page without a flash? (checked on a Quest 3)
 - [ ] List the keys DeX / One UI take before the app (Ctrl+Tab, Ctrl+Alt+T, …)
 - [ ] Do the character icons (⛶ etc.) render in the device font?
 - [ ] Do github.dev / Codespaces work properly in a WebView with a desktop UA?
@@ -345,6 +352,7 @@ scripts/install.sh release      # install the latest GitHub Release as ws
 - [ ] Is the vertical tab list comfortable on a phone, where it is a drawer that starts hidden?
 - [ ] Does DeX / One UI take Ctrl+Shift+A (search tabs) before the app?
 - [ ] Do favicons show up for GitHub and github.dev (WebView sends `onReceivedIcon`)?
+- [ ] Does a DeX touchpad pinch arrive as a two-finger touch or as Ctrl + wheel, and does either change the text size? Is one step per 25% comfortable?
 - [ ] Pull to refresh: does it reload on GitHub, and never while scrolling back up in github.dev's editor or file tree, or inner lists?
 - [ ] Link hints: do F / Shift+F work on GitHub and github.dev without stealing typing in the editor, search boxes and comment fields? Are labels placed well and not hidden behind sticky headers?
 - [ ] Input modes: does the indicator follow focus changes (address bar, github.dev editor, iframes) and stay out of the way on a phone? Does taking `i` clash with GitHub's `g i`?
@@ -376,7 +384,7 @@ scripts/install.sh release      # install the latest GitHub Release as ws
 
 ### Sessions
 
-- [ ] Also restore WebView back history and scroll position
+- [ ] Also restore WebView back history and scroll position (the snapshot shows the old scroll position, then the page reloads at the top)
 - [ ] Export / import sessions (moving devices, backups)
 - [ ] A note per session (what the work is)
 
@@ -411,6 +419,8 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 
 ### Done
 
+- [x] Reopening ws after Android ended it shows a snapshot of the page at once while the page reloads
+- [x] New tab and tab display removed from the menu ⋮ (the tab list has them)
 - [x] Run user scripts (Tampermonkey-compatible `.user.js`): install from links, URLs or files, manage them, GM_* APIs with grants and `@connect` checks
 - [x] Larger toolbar icons, a magnifier for search tabs, search / pin removed from the menu ⋮
 - [x] Long-press back / forward to jump several pages at once
@@ -475,4 +485,8 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-11-10 | Visual / insert modes like Vimium, with an always-on semi-transparent indicator drawn by the app (not the page) at the bottom right; `i` enters insert mode, Esc leaves it | The indicator shows when F works and how to switch. Drawing it natively keeps page CSS from hiding or restyling it, and it is not clickable so it never blocks the page |
 | 2026-11-13 | Back / forward history lists open from a long-press (right-click) on ← / →, and from the menu on compact | Same as desktop browsers; phones have no buttons to long-press |
 | 2026-11-14 | The menu ⋮ has no tab search / pin items | The tab list has them (magnifier, tab menu), so the menu only repeated them |
+| 2026-11-17 | The menu ⋮ has no new tab / tab display items either | They belong to the tab list (+ and the tab's long-press menu), so the menu only repeated them |
+| 2026-11-23 | Pinch and Ctrl + wheel change the text size (`textZoom`), and pinching no longer zooms the page | Page zoom on a desktop-UA page shrinks the wide layout instead of making it readable, and only the text size is saved per tab. Pages' own pinch gestures are given up for this |
+| 2026-11-23 | Autosave sessions expire 90 days after they were last used; user-named sessions never do | Every switch away from unsaved tabs adds one, so `session.named` would grow forever. ws keeps no browsing history of its own (back / forward lives in each WebView's memory), so autosaves are the only thing that piles up |
+| 2026-12-07 | Show a snapshot (screenshot) of the page while a tab reloads after Android ended ws in the background, instead of serving pages from the HTTP cache or a saved web archive | The reload comes from the process being killed, so in-memory pages are gone. Cached HTML (`LOAD_CACHE_ELSE_NETWORK`) would be stale and interactive, with old CSRF tokens and data; an archive needs file access. A picture is instant, cannot be acted on by mistake, and is replaced by the live page as soon as it is drawn |
 | 2026-11-15 | Run user scripts natively: metadata, matching, storage and the GM_* runtime are our own code; scripts are injected with `evaluateJavascript` and privileged calls go through a per-tab `@JavascriptInterface` that checks a per-document token, the `@grant`s and `@connect` (asking once for other hosts) | Tampermonkey is not available for a WebView, and AndroidX WebKit (`addDocumentStartJavaScript`, per-frame injection) would be the first dependency. A WebView has no isolated world, so the checks keep a page from using more than what a script running on it was granted |

@@ -14,6 +14,8 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
@@ -40,6 +42,7 @@ import android.view.KeyEvent
 import android.view.Menu
 import android.view.MotionEvent
 import android.view.PointerIcon
+import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -89,6 +92,8 @@ class MainActivity : Activity() {
     private lateinit var sessionStore: SessionStore
     private lateinit var keymapStore: KeymapStore
     private lateinit var faviconStore: FaviconStore
+    private lateinit var snapshotIo: ExecutorService
+    private lateinit var snapshotStore: PageSnapshotStore
     private lateinit var keymap: Keymap
     private lateinit var userScriptStore: UserScriptStore
     private lateinit var userScriptInstaller: UserScriptInstaller
@@ -114,6 +119,9 @@ class MainActivity : Activity() {
 
     /** Name of the session being worked on; null until the tabs are saved as a session. */
     private var sessionName: String? = null
+
+    /** The session being worked on is an autosave, so it expires if left unused (see [Session.pruneAutosaves]). */
+    private var sessionAutosave = false
     private var restoring = false
     private var desktopMode = true
     private var fullscreen = true
@@ -139,6 +147,10 @@ class MainActivity : Activity() {
     private lateinit var pullIndicator: TextView
     private lateinit var modeIndicator: TextView
     private lateinit var pullGesture: PullGesture
+    private lateinit var pinchDetector: ScaleGestureDetector
+    private val pinchSteps = PinchSteps()
+    private var pinching = false
+    private var textZoomToast: Toast? = null
 
     /** When the user last pressed a mouse button or touched a page; pages can only open tabs right after. */
     private var lastPointerPress = 0L
@@ -162,6 +174,8 @@ class MainActivity : Activity() {
         sessionStore = SessionStore(this)
         keymapStore = KeymapStore(this)
         faviconStore = FaviconStore(this)
+        snapshotIo = Executors.newSingleThreadExecutor()
+        snapshotStore = PageSnapshotStore(this, snapshotIo)
         keymap = keymapStore.load()
         val webViewUserAgent = defaultUserAgent
         httpFetcher = UrlConnectionFetcher(WebViewCookieJar()) { userAgent() ?: webViewUserAgent }
@@ -177,6 +191,7 @@ class MainActivity : Activity() {
         applyFullscreen()
         applyWindowSize()
         restoreSession(sessionStore.loadCurrent())
+        sessionStore.pruneAutosaves(System.currentTimeMillis(), open = sessionName)
         if (savedInstanceState == null) handleIntent(intent)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -211,6 +226,7 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         persist()
+        saveSnapshot()
         CookieManager.getInstance().flush()
         tabs.forEach { it.webView?.onPause() }
         super.onStop()
@@ -219,6 +235,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         tabs.forEach { destroyWebView(it) }
         io.shutdownNow()
+        snapshotIo.shutdown()
         super.onDestroy()
     }
 
@@ -254,6 +271,7 @@ class MainActivity : Activity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
             lastKeyPress = SystemClock.uptimeMillis()
+            activeTab?.let { uncover(it) }
             val binding = KeyBinding.of(event)
             val action = keymap.actionFor(binding)
             if (action != null) {
@@ -457,6 +475,7 @@ class MainActivity : Activity() {
             triggerPx = dp(PULL_TRIGGER_DP).toFloat(),
             slopPx = ViewConfiguration.get(this).scaledTouchSlop.toFloat(),
         )
+        pinchDetector = ScaleGestureDetector(this, PinchListener()).apply { isQuickScaleEnabled = false }
         content = FrameLayout(this).apply {
             addView(webArea, MATCH_PARENT, MATCH_PARENT)
             addView(home, MATCH_PARENT, MATCH_PARENT)
@@ -1088,8 +1107,15 @@ class MainActivity : Activity() {
         if (tabs.isEmpty()) tabs.add(BrowserTab())
         activeIndex = index.coerceIn(0, tabs.lastIndex)
         val tab = tabs[activeIndex]
-        if (tab.webView == null && tab.url.isNotBlank()) attachWebView(tab).loadUrl(tab.url)
-        tabs.forEach { it.webView?.visibility = if (it === tab) View.VISIBLE else View.GONE }
+        if (tab.webView == null && tab.url.isNotBlank()) {
+            attachWebView(tab).loadUrl(tab.url)
+            coverWithSnapshot(tab)
+        }
+        tabs.forEach {
+            val visibility = if (it === tab) View.VISIBLE else View.GONE
+            it.webView?.visibility = visibility
+            it.snapshot?.visibility = visibility
+        }
         home.visibility = if (tab.isHome) View.VISIBLE else View.GONE
         if (tab.isHome) renderHome() else tab.webView?.requestFocus()
         progress.visibility = View.GONE
@@ -1128,6 +1154,7 @@ class MainActivity : Activity() {
     }
 
     private fun destroyWebView(tab: BrowserTab) {
+        uncover(tab)
         val wv = tab.webView ?: return
         tab.webView = null
         tab.userScripts?.newPage()
@@ -1166,14 +1193,15 @@ class MainActivity : Activity() {
         wv.addJavascriptInterface(scripts, UserScriptBridge.INTERFACE)
         tab.userScripts = scripts
         // Record presses without consuming them (a middle click arrives as a generic motion event).
+        // Only pinches and Ctrl+wheel are consumed: they change the text size instead of zooming the page.
         wv.setOnTouchListener { _, e ->
             if (e.actionMasked == MotionEvent.ACTION_DOWN) lastPointerPress = SystemClock.uptimeMillis()
             trackPull(wv, e)
-            false
+            trackPinch(wv, e)
         }
         wv.setOnGenericMotionListener { _, e ->
             if (e.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) lastPointerPress = SystemClock.uptimeMillis()
-            false
+            wheelTextZoom(e)
         }
         wv.visibility = if (tab === activeTab) View.VISIBLE else View.GONE
         webArea.addView(wv, MATCH_PARENT, MATCH_PARENT)
@@ -1223,6 +1251,12 @@ class MainActivity : Activity() {
             applyPageFixes(view, url)
             runUserScripts(tab, view, url, RunAt.entries.toSet())
             persist()
+            // Wait until the loaded page is actually drawn, so the snapshot never gives way to a blank page.
+            if (tab.snapshot != null) {
+                view.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
+                    override fun onComplete(requestId: Long) = uncover(tab)
+                })
+            }
         }
 
         // A killed renderer would otherwise crash the app; recreate the tab when it is shown again.
@@ -1415,6 +1449,51 @@ class MainActivity : Activity() {
             else -> pullGesture.cancel()
         }
         showPull()
+    }
+
+    /**
+     * Follows two-finger pinches (touch screen or touchpad) and turns them into text size steps.
+     * Returns true while a pinch is going on, so the page neither zooms nor sees the rest of the touch.
+     */
+    private fun trackPinch(wv: WebView, e: MotionEvent): Boolean {
+        pinchDetector.onTouchEvent(e)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_POINTER_DOWN -> if (!pinching) {
+                pinching = true
+                pinchSteps.start()
+                // The page already got the first finger's ACTION_DOWN; end that touch for it.
+                val cancel = MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL }
+                wv.onTouchEvent(cancel)
+                cancel.recycle()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (pinching) {
+                pinching = false
+                return true
+            }
+        }
+        return pinching
+    }
+
+    private inner class PinchListener : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScale(detector: ScaleGestureDetector): Boolean {
+            stepTextZoom(pinchSteps.scaleBy(detector.scaleFactor))
+            return true
+        }
+    }
+
+    /** Ctrl + mouse wheel changes the text size, like page zoom in desktop browsers. */
+    private fun wheelTextZoom(e: MotionEvent): Boolean {
+        if (e.actionMasked != MotionEvent.ACTION_SCROLL || e.metaState and KeyEvent.META_CTRL_ON == 0) return false
+        stepTextZoom(WheelZoom.step(e.getAxisValue(MotionEvent.AXIS_VSCROLL)))
+        return true
+    }
+
+    /** Makes the text one step larger (1) or smaller (-1); 0 leaves it as it is. */
+    private fun stepTextZoom(step: Int) {
+        when (step) {
+            1 -> setTextZoom { TextZoom.larger(it) }
+            -1 -> setTextZoom { TextZoom.smaller(it) }
+        }
     }
 
     /** Slides the reload indicator down with the pull; it turns blue once releasing would reload. */
@@ -1648,7 +1727,10 @@ class MainActivity : Activity() {
         val tab = activeTab ?: return
         tab.textZoom = TextZoom.clamp(change(tab.textZoom))
         tab.webView?.settings?.textZoom = tab.textZoom
-        toast(getString(R.string.text_size_toast, tab.textZoom))
+        // Replace the previous toast so a pinch through several steps shows only the latest value.
+        textZoomToast?.cancel()
+        textZoomToast = Toast.makeText(this, getString(R.string.text_size_toast, tab.textZoom), Toast.LENGTH_SHORT)
+            .apply { show() }
         persist()
     }
 
@@ -1856,10 +1938,61 @@ class MainActivity : Activity() {
         refreshShortcutHints()
     }
 
+    // ---- Page snapshots ---------------------------------------------------------------
+
+    /** Keeps a picture of the page in view, so it shows at once if Android ends the app in the background. */
+    private fun saveSnapshot() {
+        val tab = activeTab ?: return
+        val wv = tab.webView ?: return
+        if (tab.snapshot != null || wv.progress < 100 || wv.contentHeight == 0 || wv.width == 0 || wv.height == 0) return
+        val bitmap = runCatching { Bitmap.createBitmap(wv.width, wv.height, Bitmap.Config.RGB_565) }.getOrNull() ?: return
+        // A WebView draws its whole document; shifting by the scroll position leaves the part in view.
+        Canvas(bitmap).apply { translate(-wv.scrollX.toFloat(), -wv.scrollY.toFloat()) }.let { wv.draw(it) }
+        snapshotStore.save(tab.url, bitmap, System.currentTimeMillis())
+    }
+
+    /** Shows the page's last snapshot over a WebView that has just started loading it again. */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun coverWithSnapshot(tab: BrowserTab) {
+        val bitmap = snapshotStore.load(tab.url, System.currentTimeMillis()) ?: return
+        val cover = ImageView(this)
+        cover.setImageBitmap(bitmap)
+        cover.scaleType = ImageView.ScaleType.MATRIX
+        cover.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+            val width = right - left
+            if (PageSnapshots.fits(bitmap.width, bitmap.height, width, bottom - top)) {
+                val scale = width.toFloat() / bitmap.width
+                cover.imageMatrix = Matrix().apply { setScale(scale, scale) }
+            } else {
+                // Laid out at another size (e.g. phone vs DeX), the picture would not match the page.
+                cover.visibility = View.INVISIBLE
+                cover.post { if (tab.snapshot === cover) uncover(tab) }
+            }
+        }
+        // Any touch or wheel goes on to the live page underneath.
+        cover.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) uncover(tab)
+            false
+        }
+        cover.setOnGenericMotionListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_SCROLL) uncover(tab)
+            false
+        }
+        webArea.addView(cover, MATCH_PARENT, MATCH_PARENT)
+        tab.snapshot = cover
+    }
+
+    /** Removes the tab's snapshot, leaving its live page in view. */
+    private fun uncover(tab: BrowserTab) {
+        val cover = tab.snapshot ?: return
+        tab.snapshot = null
+        webArea.removeView(cover)
+    }
+
     // ---- Sessions -----------------------------------------------------------------------
 
     private fun snapshot() =
-        Session(sessionName, tabs.map { it.state() }, activeIndex.coerceAtLeast(0), System.currentTimeMillis(), tabDisplay, groups)
+        Session(sessionName, tabs.map { it.state() }, activeIndex.coerceAtLeast(0), System.currentTimeMillis(), tabDisplay, groups, sessionAutosave)
 
     /** Auto-saves the open tabs so the work is there on next launch (and in the named session). */
     private fun persist() {
@@ -1871,6 +2004,7 @@ class MainActivity : Activity() {
         tabs.forEach { destroyWebView(it) }
         tabs.clear()
         sessionName = session?.name
+        sessionAutosave = session?.autosave ?: false
         tabDisplay = session?.tabDisplay ?: TabDisplay.DEFAULT
         groups = session?.groups.orEmpty()
         session?.tabs?.forEach { tabs.add(it.toTab()) }
@@ -1893,7 +2027,7 @@ class MainActivity : Activity() {
             current.name != null -> sessionStore.saveNamed(current)
             // Never drop unsaved work when switching away from it.
             current.tabs.any { it.url.isNotBlank() } ->
-                sessionStore.saveNamed(current.copy(name = getString(R.string.autosave_name, formatTime(current.savedAt))))
+                sessionStore.saveNamed(current.copy(name = getString(R.string.autosave_name, formatTime(current.savedAt)), autosave = true))
         }
         restoreSession(target?.name?.let { sessionStore.findNamed(it) } ?: target)
     }
@@ -1907,6 +2041,7 @@ class MainActivity : Activity() {
             .setPositiveButton(getString(R.string.save)) { _, _ ->
                 val name = input.text.toString().trim().ifEmpty { return@setPositiveButton }
                 sessionName = name
+                sessionAutosave = false
                 sessionStore.saveNamed(snapshot())
                 persist()
                 refreshLists()
@@ -1950,8 +2085,11 @@ class MainActivity : Activity() {
                 val stored = sessionStore.findNamed(oldName)
                 if (newName.isEmpty() || newName == oldName || stored == null) return@setPositiveButton
                 sessionStore.deleteNamed(oldName)
-                sessionStore.saveNamed(stored.copy(name = newName))
-                if (sessionName == oldName) sessionName = newName
+                sessionStore.saveNamed(stored.copy(name = newName, autosave = false))
+                if (sessionName == oldName) {
+                    sessionName = newName
+                    sessionAutosave = false
+                }
                 persist()
                 refreshLists()
             }
@@ -2269,10 +2407,9 @@ class MainActivity : Activity() {
         val popup = PopupMenu(this, anchor)
         val menu = popup.menu
         val onPage = activeTab?.isHome == false
-        menu.add(withShortcut(getString(R.string.new_tab), ShortcutAction.NEW_TAB)).setOnMenuItemClickListener { newTab(); true }
+        // Operations on tabs live in the tab list (+, search, long-press a tab); reopening has no other button.
         menu.add(withShortcut(getString(R.string.action_reopen_tab), ShortcutAction.REOPEN_TAB)).setEnabled(closedTabs.isNotEmpty())
             .setOnMenuItemClickListener { reopenClosedTab(); true }
-        addTabDisplayMenu(menu)
         // The back / forward buttons, and so their long-press lists, are hidden on compact.
         if (compact) {
             val backPages = menu.addSubMenu(getString(R.string.back_history))
