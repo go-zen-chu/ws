@@ -679,23 +679,44 @@ class MainActivity : Activity() {
     private fun groupHeader(group: TabGroup, row: TabRow.Header): View {
         val arrow = if (group.collapsed) "▸" else "▾"
         val iconOnly = tabDisplay == TabDisplay.ICON
-        return TextView(this).apply {
-            text = if (iconOnly) "$arrow${group.name.take(1)}" else "$arrow  ${group.name}  ·  ${row.size}"
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Palette.TEXT)
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = if (iconOnly) Gravity.CENTER else Gravity.CENTER_VERTICAL
-            setSingleLine()
-            ellipsize = TextUtils.TruncateAt.END
-            minHeight = dp(32)
+            minimumHeight = dp(32)
             setPadding(dp(if (iconOnly) 0 else 8), 0, dp(if (iconOnly) 0 else 8), 0)
-            contentDescription = group.name
+            addView(TextView(context).apply {
+                text = if (iconOnly) "$arrow${group.name.take(1)}" else "$arrow  ${group.name}"
+                textSize = 12f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Palette.TEXT)
+                setSingleLine()
+                ellipsize = TextUtils.TruncateAt.END
+            }, if (iconOnly) LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT) else LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            // The name takes the remaining width, so a long name is cut short and the count stays visible.
+            if (!iconOnly) addView(groupCountBadge(row.size), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(6) })
+            contentDescription = "${group.name} · ${tabCount(row.size)}"
             tooltipText = "${group.name} · ${tabCount(row.size)}"
             background = rippleBackground()
             setOnClickListener { setGroupCollapsed(group.id, !group.collapsed) }
             setOnLongClickListener { groupMenu(it, group.id); true }
             setOnContextClickListener { groupMenu(it, group.id); true }
             layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) }
+        }
+    }
+
+    /** The number of tabs in a group, in a circle (a pill once it has more digits) at the header's right end. */
+    private fun groupCountBadge(count: Int): View = TextView(this).apply {
+        text = count.toString()
+        textSize = 10f
+        typeface = Typeface.DEFAULT_BOLD
+        gravity = Gravity.CENTER
+        setTextColor(Palette.TEXT)
+        minWidth = dp(GROUP_BADGE_DP)
+        minHeight = dp(GROUP_BADGE_DP)
+        setPadding(dp(4), 0, dp(4), 0)
+        background = GradientDrawable().apply {
+            cornerRadius = dp(GROUP_BADGE_DP).toFloat()
+            setColor(Palette.INPUT)
         }
     }
 
@@ -2599,6 +2620,7 @@ class MainActivity : Activity() {
         const val PINNED_GAP_DP = 8
         const val TAB_SCROLL_MARGIN_DP = 8
         const val GROUP_INDENT_DP = 12
+        const val GROUP_BADGE_DP = 18
         const val GROUP_ITEMS = 1
         const val GROUP_ACTIONS = 2
     }
