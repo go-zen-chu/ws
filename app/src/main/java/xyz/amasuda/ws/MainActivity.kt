@@ -33,6 +33,7 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.util.Patterns
 import android.util.TypedValue
@@ -100,6 +101,7 @@ class MainActivity : Activity() {
     private lateinit var keymap: Keymap
     private lateinit var userScriptStore: UserScriptStore
     private lateinit var userScriptInstaller: UserScriptInstaller
+    private lateinit var keyboardWatcher: KeyboardWatcher
     private lateinit var httpFetcher: HttpFetcher
 
     /** Network and file work for user scripts (installing, GM_xmlhttpRequest). */
@@ -151,7 +153,9 @@ class MainActivity : Activity() {
     private lateinit var home: View
     private lateinit var homeList: LinearLayout
     private lateinit var pullIndicator: TextView
-    private lateinit var modeIndicator: TextView
+    private lateinit var modeIndicator: LinearLayout
+    private lateinit var modeDot: View
+    private lateinit var modeText: TextView
     private lateinit var pullGesture: PullGesture
     private lateinit var pinchDetector: ScaleGestureDetector
     private val pinchSteps = PinchSteps()
@@ -189,6 +193,7 @@ class MainActivity : Activity() {
         userScriptInstaller = UserScriptInstaller(httpFetcher)
         desktopMode = prefs.getBoolean(KEY_DESKTOP, true)
         fullscreen = prefs.getBoolean(KEY_FULLSCREEN, true)
+        keyboardWatcher = KeyboardWatcher(this, ::onKeyboardChanged)
 
         WebView.setWebContentsDebuggingEnabled((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0)
         CookieManager.getInstance().setAcceptCookie(true)
@@ -198,6 +203,7 @@ class MainActivity : Activity() {
         applyWindowSize()
         restoreSession(sessionStore.loadCurrent())
         sessionStore.pruneAutosaves(System.currentTimeMillis(), open = sessionName)
+        keyboardWatcher.start()
         if (savedInstanceState == null) handleIntent(intent)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -217,6 +223,7 @@ class MainActivity : Activity() {
         // Moving between the phone screen and DeX arrives here instead of recreating the activity.
         applyWindowSize()
         applyFullscreen()
+        keyboardWatcher.refresh()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -239,6 +246,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        keyboardWatcher.stop()
         tabs.forEach { destroyWebView(it) }
         io.shutdownNow()
         snapshotIo.shutdown()
@@ -307,22 +315,47 @@ class MainActivity : Activity() {
         return true
     }
 
-    /** Shows the active page's input mode and how to switch, bottom right; hidden on the home screen. */
+    /**
+     * Shows the active page's input mode and how to switch, bottom right, while a hardware keyboard is attached
+     * (the modes only matter for keys); hidden on the home screen.
+     */
     private fun updateModeIndicator() {
         val tab = activeTab
-        if (tab == null || tab.isHome) {
+        if (!keyboardWatcher.connected || tab == null || tab.isHome) {
             modeIndicator.visibility = View.GONE
             return
         }
-        val (name, help) = when (tab.inputMode) {
-            InputMode.VISUAL -> R.string.mode_visual to R.string.mode_visual_help
-            InputMode.INSERT -> R.string.mode_insert to R.string.mode_insert_help
-        }
-        val label = getString(name)
-        modeIndicator.text = SpannableString("$label  ${getString(help)}").apply {
+        val style = ModeStyle.of(tab.inputMode)
+        val label = getString(style.name)
+        modeText.text = SpannableString("$label  ${getString(style.help)}").apply {
             setSpan(StyleSpan(Typeface.BOLD), 0, label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(ForegroundColorSpan(style.label), 0, label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(ForegroundColorSpan(Palette.MUTED), label.length, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
+        (modeDot.background as GradientDrawable).setColor(style.dot)
+        (modeIndicator.background as GradientDrawable).setStroke(dp(1), style.border)
         modeIndicator.visibility = View.VISIBLE
+    }
+
+    /** Grows the mode display out of the bottom-right corner when a keyboard is plugged in, and folds it away when unplugged. */
+    private fun onKeyboardChanged(connected: Boolean) {
+        val view = modeIndicator
+        view.animate().cancel()
+        view.scaleX = 1f
+        view.alpha = MODE_INDICATOR_ALPHA
+        if (connected) {
+            updateModeIndicator()
+            if (view.visibility != View.VISIBLE) return
+            view.scaleX = MODE_INDICATOR_FOLDED_SCALE
+            view.alpha = 0f
+            view.animate().scaleX(1f).alpha(MODE_INDICATOR_ALPHA).setDuration(MODE_INDICATOR_ANIM_MS).start()
+        } else if (view.visibility == View.VISIBLE) {
+            view.animate().scaleX(MODE_INDICATOR_FOLDED_SCALE).alpha(0f).setDuration(MODE_INDICATOR_ANIM_MS).withEndAction {
+                view.scaleX = 1f
+                view.alpha = MODE_INDICATOR_ALPHA
+                updateModeIndicator()
+            }.start()
+        }
     }
 
     private fun showLinkHints(newTab: Boolean) {
@@ -502,15 +535,31 @@ class MainActivity : Activity() {
             elevation = dp(4).toFloat()
             visibility = View.GONE
         }
-        modeIndicator = TextView(this).apply {
+        modeDot = View(this).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL }
+        }
+        modeText = TextView(this).apply {
             textSize = 11f
             setTextColor(Palette.TEXT)
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+            maxLines = 1
+        }
+        modeIndicator = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(MODE_INDICATOR_HEIGHT_DP)
+            setPadding(dp(9), 0, dp(10), 0)
             background = GradientDrawable().apply {
-                cornerRadius = dp(4).toFloat()
+                cornerRadius = dp(MODE_INDICATOR_HEIGHT_DP).toFloat() / 2
                 setColor(MODE_INDICATOR_BG)
             }
+            addView(modeDot, LinearLayout.LayoutParams(dp(MODE_DOT_DP), dp(MODE_DOT_DP)).apply { marginEnd = dp(8) })
+            addView(modeText)
             alpha = MODE_INDICATOR_ALPHA
+            // Fold into and grow out of the bottom-right corner.
+            addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                v.pivotX = v.width.toFloat()
+                v.pivotY = v.height / 2f
+            }
             // Not clickable, so taps and clicks go through to the page underneath.
             isClickable = false
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -2752,8 +2801,12 @@ class MainActivity : Activity() {
         const val MAX_CLOSED_TABS = 25
         const val LINK_CLICK_WINDOW_MS = 1500L
         const val STRIPE_COLOR = 0x0DFFFFFF
-        const val MODE_INDICATOR_BG = 0xCC000000.toInt()
-        const val MODE_INDICATOR_ALPHA = 0.6f
+        const val MODE_INDICATOR_BG = 0xE6181818.toInt()
+        const val MODE_INDICATOR_ALPHA = 0.9f
+        const val MODE_INDICATOR_HEIGHT_DP = 26
+        const val MODE_DOT_DP = 8
+        const val MODE_INDICATOR_ANIM_MS = 250L
+        const val MODE_INDICATOR_FOLDED_SCALE = 0.2f
         const val TAB_ICON_DP = 16
         const val DRAGGED_TAB_ALPHA = 0.4f
         const val TAB_DRAG_EDGE_DP = 32

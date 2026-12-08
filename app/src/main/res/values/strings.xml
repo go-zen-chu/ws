@@ -108,6 +108,8 @@
     <string name="mode_visual_help">f link hints · F background tab · i insert mode</string>
     <string name="mode_insert">INSERT</string>
     <string name="mode_insert_help">Esc back to visual mode</string>
+    <string name="mode_hint">HINT</string>
+    <string name="mode_hint_help">type a label · Esc cancel</string>
     <string name="action_link_hints">Click a link with the keyboard (F on a page)</string>
     <string name="action_link_hints_new_tab">Open a link in a background tab (Shift+F on a page)</string>
     <string name="action_toggle_pin">Pin / unpin tab</string>
