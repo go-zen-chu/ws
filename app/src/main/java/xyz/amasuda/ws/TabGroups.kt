@@ -41,11 +41,28 @@ sealed interface TabDrop {
     data object End : TabDrop
 }
 
+/** What a drop does to the dragged tab's group, so the drag indicator can say it before the tab is released. */
+sealed interface DropEffect {
+    /** Reorders the tab; it stays in its group, or stays ungrouped. */
+    data object Move : DropEffect
+
+    /** Moves the tab into [group]. */
+    data class Join(val group: String) : DropEffect
+
+    /** Makes a new group of the tab and the one it is dropped onto. */
+    data object NewGroup : DropEffect
+
+    /** Takes the tab out of [group]. */
+    data class Leave(val group: String) : DropEffect
+}
+
 /**
  * Tab group rules. The tabs of a group are always next to each other and pinned tabs are never grouped,
  * so a group is drawn as a header followed by its tabs.
  */
 object TabGroups {
+    // Group ids are UUIDs, so this never matches a real group.
+    private const val PREVIEW_GROUP_ID = ""
 
     /** The rows to draw. A collapsed group hides its tabs, except the active one. */
     fun rows(slots: List<TabSlot>, groups: List<TabGroup>, activeIndex: Int): List<TabRow> {
@@ -120,6 +137,19 @@ object TabGroups {
         }
         val unchanged = placed.withIndex().all { (i, p) -> p.from == i && p.group == slots[i].group }
         return if (unchanged) null else placed
+    }
+
+    /** What dropping the tab at [from] on [target] does to its group, or null when the drop changes nothing. */
+    fun effect(slots: List<TabSlot>, from: Int, target: TabDrop): DropEffect? {
+        val placed = drop(slots, from, target, PREVIEW_GROUP_ID) ?: return null
+        val before = slots[from].group
+        val after = placed.first { it.from == from }.group
+        return when {
+            after == before -> DropEffect.Move
+            after == PREVIEW_GROUP_ID -> DropEffect.NewGroup
+            after != null -> DropEffect.Join(after)
+            else -> DropEffect.Leave(requireNotNull(before))
+        }
     }
 
     /** Takes the tab at [index] out of its group, moving it after the group so the group stays together. */
