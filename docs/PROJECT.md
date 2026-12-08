@@ -48,7 +48,7 @@ wide (DeX)                                    compact (phone)
 - Two rows: **toolbar → content**, with the sidebar (the **vertical tab list**) left of the content
 - ★ at the top right opens the stars; sessions, keyboard shortcuts and the other settings are in the menu ⋮
 - wide: the sidebar sits beside the content (its visibility is remembered)
-- Drag the sidebar's right edge to resize it (touch and mouse; on DeX the pointer becomes a left-right arrow). The width is 120dp and up (at most 60% of the window on wide, 85% on compact, and 560dp) and is shared by wide and compact
+- Drag the sidebar's right edge to resize it (touch and mouse; on DeX the pointer becomes a left-right arrow). A grip (a short bar) in the middle of the edge shows where to grab, and the tooltip explains it; the edge and grip turn blue while hovered. From the moment the edge is grabbed until release, the edge thickens to 6dp in a brighter blue, the sidebar gets a blue tint and a 2dp outline, a label beside the edge shows the width in dp (with "min" / "max" at a bound), and touch gives a short vibration. Double-tap (double-click) the edge to go back to the default width (184dp). The width is 120dp and up (at most 60% of the window on wide, 85% on compact, and 560dp) and is shared by wide and compact
 - compact: the sidebar is a drawer over the content and starts hidden. The content behind it is dimmed; tapping it closes the drawer. Picking a tab or pressing + closes it too. The back / forward / full-screen buttons are hidden (back is a gesture, full screen is in the menu)
 - The sidebar's visibility is remembered separately for wide and compact
 - A tab with nothing open is "Home" (stars, resume a session, tips)
@@ -243,7 +243,7 @@ wide (DeX)                                    compact (phone)
 | `UserScriptHttp.kt` | `HttpFetcher` / `UrlConnectionFetcher` (requests outside the page, with the WebView's cookies through `CookieJar`), `XhrRequest` (a `GM_xmlhttpRequest` call and its answer) |
 | `UserScriptBridge.kt` | `UserScriptBridge` (one tab's scripts: what to inject per document, the `wsUserScripts` interface and its checks), `UserScriptHost` (what it needs from the app), `UserScriptRuntime` (the injected GM_* APIs) |
 | `Web.kt` | `UrlInput` (address bar input → URL), `UserAgent` (desktop UA), `LinkClicks` (Ctrl+click / middle-click), `PageFixes` (per-site CSS fixes), constants |
-| `Ui.kt` | Colors and `dp()`, `SidebarWidth` (sidebar width range) |
+| `Ui.kt` | Colors and `dp()`, `SidebarWidth` (sidebar width range and which bound a width has reached) |
 | `res/values/strings.xml` / `res/values-ja/strings.xml` | UI text in English (default) / Japanese |
 
 ### Stored data (SharedPreferences `ws`)
@@ -419,6 +419,7 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 
 ### Done
 
+- [x] Sidebar resizing shows feedback: a visible grip, a lit edge on hover, and while dragging a tinted, outlined sidebar with its width; double-tap resets the width
 - [x] Reopening ws after Android ended it shows a snapshot of the page at once while the page reloads
 - [x] A group's tab count in a circle at the right end of its header
 - [x] The drag indicator says whether a drop moves the tab or groups it
@@ -494,3 +495,4 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-11-30 | A group's tab count is a circled badge at the header's right end, and the name is cut short before it | Next to the name the count read as part of it, and a long name pushed it out of view |
 | 2026-11-30 | While dragging a tab, a label (Move / New group / Add to / Remove from) and the line's indent show what the drop does to its group; a box only when it really groups | Inside a group a box and a line looked alike, and nothing showed whether a line at a group's edge kept the tab in the group. Text is unambiguous, and the indent matches how grouped tabs are drawn |
 | 2026-11-15 | Run user scripts natively: metadata, matching, storage and the GM_* runtime are our own code; scripts are injected with `evaluateJavascript` and privileged calls go through a per-tab `@JavascriptInterface` that checks a per-document token, the `@grant`s and `@connect` (asking once for other hosts) | Tampermonkey is not available for a WebView, and AndroidX WebKit (`addDocumentStartJavaScript`, per-frame injection) would be the first dependency. A WebView has no isolated world, so the checks keep a page from using more than what a script running on it was granted |
+| 2026-12-08 | While the sidebar's edge is dragged, tint and outline the whole sidebar and show its width beside the edge; a grip and hover highlight hint at the edge beforehand; double-tap resets | A 1dp line turning blue under a finger gave no sign that resizing had started, and a 3dp line with a faint tint was still too subtle on a device. Marking the whole sidebar shows what is being resized, the number shows how far, and "min" / "max" explains why it stopped. Double-click to reset follows VS Code's sashes |
