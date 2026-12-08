@@ -66,7 +66,7 @@ wide (DeX)                                    compact (phone)
 
 ### Tab groups
 
-- A **group** is a named, collapsible set of adjacent tabs, drawn as a header (▾ name · count) with its tabs indented under it. Groups are saved per session (`groups`)
+- A **group** is a named, collapsible set of adjacent tabs, drawn as a header (▾ name, with the tab count in a circle at its right end that stays visible when a long name is cut short) with its tabs indented under it. Groups are saved per session (`groups`)
 - **Drag and drop** decides grouping (`TabGroups.drop`). While dragging, the list shows the result before release (`TabGroups.effect`): a filled blue box around the tab or header it groups with, otherwise a blue line that is indented when the tab ends up in a group and full width when it does not. A label at the right end says what happens: Move / New group / Add to <group> / Remove from <group> (no label on the icon rail). Dropping onto a tab of its own group is just a move, so it shows a line:
   - onto the middle of a tab: joins its group, or makes a new group "Group N" with it
   - onto the lower half of a group's header: becomes the group's first tab
@@ -182,6 +182,7 @@ wide (DeX)                                    compact (phone)
 ### Sessions
 
 - Open tabs are always saved and restored at launch (only the tab shown is loaded)
+- When Android has ended ws (or a page's renderer) in the background, the tab shown comes back with a **snapshot** of what was on screen while the page loads again behind it; the snapshot goes away once the live page is drawn, or at the first touch, wheel or key. Snapshots are taken in `onStop` for the tab shown, kept for 14 days (at most 20), and skipped when the page area is now a different size (e.g. phone vs DeX)
 - A session saved under a name keeps receiving later changes automatically (= a workspace)
 - Switching away from unsaved tabs keeps them as "Autosave …" so no work is lost. An autosave unused for 90 days is deleted at launch (`Session.pruneAutosaves`); the one open is kept, and saving or renaming it makes it an ordinary session that never expires. Autosaves from before this rule have no `autosave` flag and stay until deleted by hand
 - Sessions are in the menu ⋮ → "Sessions": the current one is checked (an unsaved one shows as "Unsaved · N tabs"; picking it saves it), pick another to switch, plus "Save session", "New session" and "Manage sessions…" (open, add its tabs, rename, delete). Home also lists sessions to resume
@@ -219,6 +220,7 @@ wide (DeX)                                    compact (phone)
 | `Tabs.kt` | `TabDisplay` (tab list look), `TabOrder` (pinned-tab rules), `TabSearch`, `Favicons` / `FaviconStore` (per-host favicon cache) |
 | `TabGroups.kt` | `TabGroup`, and `TabGroups`: the rows of the tab list, drop targets and where a dropped tab lands, keeping groups together |
 | `Star.kt` | `Star` and `StarStore`, the default stars, migration from the old `sites` |
+| `PageSnapshots.kt` | `PageSnapshots` (snapshot keys, age and size rules, pruning) and `PageSnapshotStore` (JPEGs in the cache directory, written off the main thread) |
 | `Session.kt` | `TabState` / `Session` (tabs, active tab, tab display) and `SessionStore` (the current session + named sessions), `TextZoom` (text size steps) |
 | `Shortcuts.kt` | `KeyBinding` / `ShortcutAction` / `Keymap` and `KeymapStore` |
 | `PullToRefresh.kt` | `PullToRefresh` (injected script that says whether a touch may pull) and `PullGesture` (decides when a pull reloads) |
@@ -243,6 +245,7 @@ wide (DeX)                                    compact (phone)
 | `sidebar_width` | Sidebar width (dp). Fitted to the window with `SidebarWidth.clamp` when shown |
 
 Favicons are not in SharedPreferences: they are PNGs in `cacheDir/favicons/` (one per host), which Android may clear at any time; they come back on the next visit.
+Page snapshots are JPEGs in `cacheDir/snapshots/`, named by the SHA-256 of the URL; the file time is the capture time.
 
 ### Main flows
 
@@ -254,6 +257,7 @@ Favicons are not in SharedPreferences: they are PNGs in `cacheDir/favicons/` (on
 - **Link hints**: the script's capture-phase `keydown` listener starts hint mode, gets labels synchronously from `HintBridge.labels()` and draws them in a closed shadow root (so page CSS does not touch them). Shift+F hands the URL to `HintBridge.openInNewTab()`, which only accepts http(s) URLs from the visible tab within 1.5 s of a key press
 - **Sidebar**: `body` (a FrameLayout) stacks the content, the scrim (compact only) and the sidebar. On wide the content's left margin is the sidebar width. The margin is applied by reassigning the LayoutParams (only mutating `marginStart` is not re-resolved after the first layout, which left a blank strip when the sidebar was hidden)
 - **Renderer crash**: `onRenderProcessGone` destroys that tab's WebView and recreates it when the tab is shown again
+- **Page snapshots**: `onStop` → `saveSnapshot()` draws the shown WebView (shifted by its scroll position) into a bitmap that `PageSnapshotStore` writes on a background thread. When `activate` creates a WebView, `coverWithSnapshot` puts the stored picture in an `ImageView` above it (`BrowserTab.snapshot`); `onPageFinished` → `postVisualStateCallback` removes it once the new page is drawn
 - **Other apps**: the external browser and Termux open in an adjacent window with `FLAG_ACTIVITY_LAUNCH_ADJACENT`. `intent://` URLs lose their component / selector and are limited to BROWSABLE
 
 ### Build and distribution
@@ -319,6 +323,7 @@ scripts/install.sh release      # install the latest GitHub Release as ws
 - [ ] Does ws start maximized on DeX (`dex.launchwidth/launchheight = 0`)?
 - [ ] How does full screen (hidden system bars) behave in a DeX window, and with the taskbar?
 - [ ] Do tabs avoid reloading when switching between phone and DeX?
+- [ ] Galaxy: after ws was ended in the background, does reopening it show the snapshot at once and swap to the live page without a flash? (checked on a Quest 3)
 - [ ] List the keys DeX / One UI take before the app (Ctrl+Tab, Ctrl+Alt+T, …)
 - [ ] Do the character icons (⛶ etc.) render in the device font?
 - [ ] Do github.dev / Codespaces work properly in a WebView with a desktop UA?
@@ -353,7 +358,7 @@ scripts/install.sh release      # install the latest GitHub Release as ws
 
 ### Sessions
 
-- [ ] Also restore WebView back history and scroll position
+- [ ] Also restore WebView back history and scroll position (the snapshot shows the old scroll position, then the page reloads at the top)
 - [ ] Export / import sessions (moving devices, backups)
 - [ ] A note per session (what the work is)
 
@@ -388,6 +393,8 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 
 ### Done
 
+- [x] Reopening ws after Android ended it shows a snapshot of the page at once while the page reloads
+- [x] A group's tab count in a circle at the right end of its header
 - [x] The drag indicator says whether a drop moves the tab or groups it
 - [x] New tab and tab display removed from the menu ⋮ (the tab list has them)
 - [x] Larger toolbar icons, a magnifier for search tabs, search / pin removed from the menu ⋮
@@ -456,4 +463,6 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-11-17 | The menu ⋮ has no new tab / tab display items either | They belong to the tab list (+ and the tab's long-press menu), so the menu only repeated them |
 | 2026-11-23 | Pinch and Ctrl + wheel change the text size (`textZoom`), and pinching no longer zooms the page | Page zoom on a desktop-UA page shrinks the wide layout instead of making it readable, and only the text size is saved per tab. Pages' own pinch gestures are given up for this |
 | 2026-11-23 | Autosave sessions expire 90 days after they were last used; user-named sessions never do | Every switch away from unsaved tabs adds one, so `session.named` would grow forever. ws keeps no browsing history of its own (back / forward lives in each WebView's memory), so autosaves are the only thing that piles up |
+| 2026-12-07 | Show a snapshot (screenshot) of the page while a tab reloads after Android ended ws in the background, instead of serving pages from the HTTP cache or a saved web archive | The reload comes from the process being killed, so in-memory pages are gone. Cached HTML (`LOAD_CACHE_ELSE_NETWORK`) would be stale and interactive, with old CSRF tokens and data; an archive needs file access. A picture is instant, cannot be acted on by mistake, and is replaced by the live page as soon as it is drawn |
+| 2026-11-30 | A group's tab count is a circled badge at the header's right end, and the name is cut short before it | Next to the name the count read as part of it, and a long name pushed it out of view |
 | 2026-11-30 | While dragging a tab, a label (Move / New group / Add to / Remove from) and the line's indent show what the drop does to its group; a box only when it really groups | Inside a group a box and a line looked alike, and nothing showed whether a line at a group's edge kept the tab in the group. Text is unambiguous, and the indent matches how grouped tabs are drawn |

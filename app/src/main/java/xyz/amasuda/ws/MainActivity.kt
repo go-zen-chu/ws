@@ -13,7 +13,9 @@ import android.content.res.Configuration
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
@@ -76,6 +78,8 @@ import java.text.SimpleDateFormat
 import java.util.Collections
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import kotlin.math.abs
 import org.json.JSONArray
 
@@ -86,6 +90,8 @@ class MainActivity : Activity() {
     private lateinit var sessionStore: SessionStore
     private lateinit var keymapStore: KeymapStore
     private lateinit var faviconStore: FaviconStore
+    private lateinit var snapshotIo: ExecutorService
+    private lateinit var snapshotStore: PageSnapshotStore
     private lateinit var keymap: Keymap
 
     private val tabs = mutableListOf<BrowserTab>()
@@ -160,6 +166,8 @@ class MainActivity : Activity() {
         sessionStore = SessionStore(this)
         keymapStore = KeymapStore(this)
         faviconStore = FaviconStore(this)
+        snapshotIo = Executors.newSingleThreadExecutor()
+        snapshotStore = PageSnapshotStore(this, snapshotIo)
         keymap = keymapStore.load()
         desktopMode = prefs.getBoolean(KEY_DESKTOP, true)
         fullscreen = prefs.getBoolean(KEY_FULLSCREEN, true)
@@ -206,6 +214,7 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         persist()
+        saveSnapshot()
         CookieManager.getInstance().flush()
         tabs.forEach { it.webView?.onPause() }
         super.onStop()
@@ -213,6 +222,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         tabs.forEach { destroyWebView(it) }
+        snapshotIo.shutdown()
         super.onDestroy()
     }
 
@@ -243,6 +253,7 @@ class MainActivity : Activity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
             lastKeyPress = SystemClock.uptimeMillis()
+            activeTab?.let { uncover(it) }
             val binding = KeyBinding.of(event)
             val action = keymap.actionFor(binding)
             if (action != null) {
@@ -667,23 +678,44 @@ class MainActivity : Activity() {
     private fun groupHeader(group: TabGroup, row: TabRow.Header): View {
         val arrow = if (group.collapsed) "▸" else "▾"
         val iconOnly = tabDisplay == TabDisplay.ICON
-        return TextView(this).apply {
-            text = if (iconOnly) "$arrow${group.name.take(1)}" else "$arrow  ${group.name}  ·  ${row.size}"
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Palette.TEXT)
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = if (iconOnly) Gravity.CENTER else Gravity.CENTER_VERTICAL
-            setSingleLine()
-            ellipsize = TextUtils.TruncateAt.END
-            minHeight = dp(32)
+            minimumHeight = dp(32)
             setPadding(dp(if (iconOnly) 0 else 8), 0, dp(if (iconOnly) 0 else 8), 0)
-            contentDescription = group.name
+            addView(TextView(context).apply {
+                text = if (iconOnly) "$arrow${group.name.take(1)}" else "$arrow  ${group.name}"
+                textSize = 12f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Palette.TEXT)
+                setSingleLine()
+                ellipsize = TextUtils.TruncateAt.END
+            }, if (iconOnly) LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT) else LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            // The name takes the remaining width, so a long name is cut short and the count stays visible.
+            if (!iconOnly) addView(groupCountBadge(row.size), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(6) })
+            contentDescription = "${group.name} · ${tabCount(row.size)}"
             tooltipText = "${group.name} · ${tabCount(row.size)}"
             background = rippleBackground()
             setOnClickListener { setGroupCollapsed(group.id, !group.collapsed) }
             setOnLongClickListener { groupMenu(it, group.id); true }
             setOnContextClickListener { groupMenu(it, group.id); true }
             layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) }
+        }
+    }
+
+    /** The number of tabs in a group, in a circle (a pill once it has more digits) at the header's right end. */
+    private fun groupCountBadge(count: Int): View = TextView(this).apply {
+        text = count.toString()
+        textSize = 10f
+        typeface = Typeface.DEFAULT_BOLD
+        gravity = Gravity.CENTER
+        setTextColor(Palette.TEXT)
+        minWidth = dp(GROUP_BADGE_DP)
+        minHeight = dp(GROUP_BADGE_DP)
+        setPadding(dp(4), 0, dp(4), 0)
+        background = GradientDrawable().apply {
+            cornerRadius = dp(GROUP_BADGE_DP).toFloat()
+            setColor(Palette.INPUT)
         }
     }
 
@@ -1127,8 +1159,15 @@ class MainActivity : Activity() {
         if (tabs.isEmpty()) tabs.add(BrowserTab())
         activeIndex = index.coerceIn(0, tabs.lastIndex)
         val tab = tabs[activeIndex]
-        if (tab.webView == null && tab.url.isNotBlank()) attachWebView(tab).loadUrl(tab.url)
-        tabs.forEach { it.webView?.visibility = if (it === tab) View.VISIBLE else View.GONE }
+        if (tab.webView == null && tab.url.isNotBlank()) {
+            attachWebView(tab).loadUrl(tab.url)
+            coverWithSnapshot(tab)
+        }
+        tabs.forEach {
+            val visibility = if (it === tab) View.VISIBLE else View.GONE
+            it.webView?.visibility = visibility
+            it.snapshot?.visibility = visibility
+        }
         home.visibility = if (tab.isHome) View.VISIBLE else View.GONE
         if (tab.isHome) renderHome() else tab.webView?.requestFocus()
         progress.visibility = View.GONE
@@ -1167,6 +1206,7 @@ class MainActivity : Activity() {
     }
 
     private fun destroyWebView(tab: BrowserTab) {
+        uncover(tab)
         val wv = tab.webView ?: return
         tab.webView = null
         webArea.removeView(wv)
@@ -1247,6 +1287,12 @@ class MainActivity : Activity() {
         override fun onPageFinished(view: WebView, url: String?) {
             applyPageFixes(view, url)
             persist()
+            // Wait until the loaded page is actually drawn, so the snapshot never gives way to a blank page.
+            if (tab.snapshot != null) {
+                view.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
+                    override fun onComplete(requestId: Long) = uncover(tab)
+                })
+            }
         }
 
         // A killed renderer would otherwise crash the app; recreate the tab when it is shown again.
@@ -1883,6 +1929,57 @@ class MainActivity : Activity() {
         refreshShortcutHints()
     }
 
+    // ---- Page snapshots ---------------------------------------------------------------
+
+    /** Keeps a picture of the page in view, so it shows at once if Android ends the app in the background. */
+    private fun saveSnapshot() {
+        val tab = activeTab ?: return
+        val wv = tab.webView ?: return
+        if (tab.snapshot != null || wv.progress < 100 || wv.contentHeight == 0 || wv.width == 0 || wv.height == 0) return
+        val bitmap = runCatching { Bitmap.createBitmap(wv.width, wv.height, Bitmap.Config.RGB_565) }.getOrNull() ?: return
+        // A WebView draws its whole document; shifting by the scroll position leaves the part in view.
+        Canvas(bitmap).apply { translate(-wv.scrollX.toFloat(), -wv.scrollY.toFloat()) }.let { wv.draw(it) }
+        snapshotStore.save(tab.url, bitmap, System.currentTimeMillis())
+    }
+
+    /** Shows the page's last snapshot over a WebView that has just started loading it again. */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun coverWithSnapshot(tab: BrowserTab) {
+        val bitmap = snapshotStore.load(tab.url, System.currentTimeMillis()) ?: return
+        val cover = ImageView(this)
+        cover.setImageBitmap(bitmap)
+        cover.scaleType = ImageView.ScaleType.MATRIX
+        cover.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+            val width = right - left
+            if (PageSnapshots.fits(bitmap.width, bitmap.height, width, bottom - top)) {
+                val scale = width.toFloat() / bitmap.width
+                cover.imageMatrix = Matrix().apply { setScale(scale, scale) }
+            } else {
+                // Laid out at another size (e.g. phone vs DeX), the picture would not match the page.
+                cover.visibility = View.INVISIBLE
+                cover.post { if (tab.snapshot === cover) uncover(tab) }
+            }
+        }
+        // Any touch or wheel goes on to the live page underneath.
+        cover.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) uncover(tab)
+            false
+        }
+        cover.setOnGenericMotionListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_SCROLL) uncover(tab)
+            false
+        }
+        webArea.addView(cover, MATCH_PARENT, MATCH_PARENT)
+        tab.snapshot = cover
+    }
+
+    /** Removes the tab's snapshot, leaving its live page in view. */
+    private fun uncover(tab: BrowserTab) {
+        val cover = tab.snapshot ?: return
+        tab.snapshot = null
+        webArea.removeView(cover)
+    }
+
     // ---- Sessions -----------------------------------------------------------------------
 
     private fun snapshot() =
@@ -2306,6 +2403,7 @@ class MainActivity : Activity() {
         const val TAB_SCROLL_MARGIN_DP = 8
         const val GROUP_INDENT_DP = 12
         const val DROP_BOX_FILL_ALPHA = 0x33
+        const val GROUP_BADGE_DP = 18
         const val GROUP_ITEMS = 1
         const val GROUP_ACTIONS = 2
     }
