@@ -12,6 +12,10 @@
     <string name="fullscreen">Full screen</string>
     <string name="menu">Menu</string>
     <string name="sidebar_width">Tab list width</string>
+    <string name="sidebar_width_hint">Drag to resize · double-click to reset</string>
+    <string name="sidebar_width_value">%1$d dp</string>
+    <string name="sidebar_width_min">%1$d dp · min</string>
+    <string name="sidebar_width_max">%1$d dp · max</string>
     <string name="close">Close</string>
     <string name="section_stars">Stars</string>
     <string name="section_sessions">Sessions</string>

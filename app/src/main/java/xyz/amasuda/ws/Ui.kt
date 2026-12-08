@@ -29,6 +29,16 @@ object SidebarWidth {
     fun of(display: TabDisplay, storedDp: Int, windowWidthDp: Int, compact: Boolean): Int =
         if (display == TabDisplay.ICON) RAIL_DP else clamp(storedDp, windowWidthDp, compact)
 
+    /** Which bound, if any, a fitted width has reached. */
+    enum class Limit { NONE, MIN, MAX }
+
+    /** The bound [widthDp] (already fitted with [clamp]) sits on, so a drag can say it cannot go further. */
+    fun limitOf(widthDp: Int, windowWidthDp: Int, compact: Boolean): Limit = when (widthDp) {
+        MIN_DP -> Limit.MIN
+        clamp(Int.MAX_VALUE, windowWidthDp, compact) -> Limit.MAX
+        else -> Limit.NONE
+    }
+
     /** Keeps the sidebar usable while leaving room for the page (a drawer may cover more of a phone). */
     fun clamp(widthDp: Int, windowWidthDp: Int, compact: Boolean): Int {
         val share = if (compact) 0.85 else 0.6

@@ -11,6 +11,10 @@
     <string name="fullscreen">全画面</string>
     <string name="menu">メニュー</string>
     <string name="sidebar_width">タブ一覧の幅</string>
+    <string name="sidebar_width_hint">ドラッグで幅を変更 · ダブルクリックで元に戻す</string>
+    <string name="sidebar_width_value">%1$d dp</string>
+    <string name="sidebar_width_min">%1$d dp · 最小</string>
+    <string name="sidebar_width_max">%1$d dp · 最大</string>
     <string name="close">閉じる</string>
     <string name="section_stars">スター</string>
     <string name="section_sessions">セッション</string>

@@ -48,7 +48,7 @@ wide (DeX)                                    compact (phone)
 - Two rows: **toolbar → content**, with the sidebar (the **vertical tab list**) left of the content
 - ★ at the top right opens the stars; sessions, keyboard shortcuts and the other settings are in the menu ⋮
 - wide: the sidebar sits beside the content (its visibility is remembered)
-- Drag the sidebar's right edge to resize it (touch and mouse; on DeX the pointer becomes a left-right arrow). The width is 120dp and up (at most 60% of the window on wide, 85% on compact, and 560dp) and is shared by wide and compact
+- Drag the sidebar's right edge to resize it (touch and mouse; on DeX the pointer becomes a left-right arrow). A grip (a short bar) in the middle of the edge shows where to grab, and the tooltip explains it; the edge and grip turn blue while hovered. From the moment the edge is grabbed until release, the edge thickens, the sidebar gets a light blue tint and outline, a label beside the edge shows the width in dp (with "min" / "max" at a bound), and touch gives a short vibration. Double-tap (double-click) the edge to go back to the default width (184dp). The width is 120dp and up (at most 60% of the window on wide, 85% on compact, and 560dp) and is shared by wide and compact
 - compact: the sidebar is a drawer over the content and starts hidden. The content behind it is dimmed; tapping it closes the drawer. Picking a tab or pressing + closes it too. The back / forward / full-screen buttons are hidden (back is a gesture, full screen is in the menu)
 - The sidebar's visibility is remembered separately for wide and compact
 - A tab with nothing open is "Home" (stars, resume a session, tips)
@@ -229,7 +229,7 @@ wide (DeX)                                    compact (phone)
 | `History.kt` | `History`: the back / forward lists shown on long-pressing ← / → |
 | `ZoomGestures.kt` | `PinchSteps` (pinch → text size steps) and `WheelZoom` (Ctrl + wheel → steps) |
 | `Web.kt` | `UrlInput` (address bar input → URL), `UserAgent` (desktop UA), `LinkClicks` (Ctrl+click / middle-click), `PageFixes` (per-site CSS fixes), constants |
-| `Ui.kt` | Colors and `dp()`, `SidebarWidth` (sidebar width range) |
+| `Ui.kt` | Colors and `dp()`, `SidebarWidth` (sidebar width range and which bound a width has reached) |
 | `res/values/strings.xml` / `res/values-ja/strings.xml` | UI text in English (default) / Japanese |
 
 ### Stored data (SharedPreferences `ws`)
@@ -393,6 +393,7 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 
 ### Done
 
+- [x] Sidebar resizing shows feedback: a visible grip, a lit edge on hover, and while dragging a tinted, outlined sidebar with its width; double-tap resets the width
 - [x] Reopening ws after Android ended it shows a snapshot of the page at once while the page reloads
 - [x] New tab and tab display removed from the menu ⋮ (the tab list has them)
 - [x] Larger toolbar icons, a magnifier for search tabs, search / pin removed from the menu ⋮
@@ -462,3 +463,4 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-11-23 | Pinch and Ctrl + wheel change the text size (`textZoom`), and pinching no longer zooms the page | Page zoom on a desktop-UA page shrinks the wide layout instead of making it readable, and only the text size is saved per tab. Pages' own pinch gestures are given up for this |
 | 2026-11-23 | Autosave sessions expire 90 days after they were last used; user-named sessions never do | Every switch away from unsaved tabs adds one, so `session.named` would grow forever. ws keeps no browsing history of its own (back / forward lives in each WebView's memory), so autosaves are the only thing that piles up |
 | 2026-12-07 | Show a snapshot (screenshot) of the page while a tab reloads after Android ended ws in the background, instead of serving pages from the HTTP cache or a saved web archive | The reload comes from the process being killed, so in-memory pages are gone. Cached HTML (`LOAD_CACHE_ELSE_NETWORK`) would be stale and interactive, with old CSRF tokens and data; an archive needs file access. A picture is instant, cannot be acted on by mistake, and is replaced by the live page as soon as it is drawn |
+| 2026-12-08 | While the sidebar's edge is dragged, tint and outline the whole sidebar and show its width beside the edge; a grip and hover highlight hint at the edge beforehand; double-tap resets | A 1dp line turning blue under a finger gave no sign that resizing had started. Marking the whole sidebar shows what is being resized, the number shows how far, and "min" / "max" explains why it stopped. Double-click to reset follows VS Code's sashes |

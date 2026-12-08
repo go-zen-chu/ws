@@ -13,6 +13,7 @@ import android.content.res.Configuration
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Typeface
@@ -36,7 +37,9 @@ import android.util.Patterns
 import android.util.TypedValue
 import android.view.ContextMenu
 import android.view.DragEvent
+import android.view.GestureDetector
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.Menu
 import android.view.MotionEvent
@@ -129,6 +132,8 @@ class MainActivity : Activity() {
     private lateinit var sidebar: View
     private lateinit var sidebarHandle: View
     private lateinit var sidebarHandleLine: View
+    private lateinit var sidebarGrip: View
+    private lateinit var sidebarWidthLabel: TextView
     private lateinit var scrim: View
     private lateinit var content: View
     private lateinit var webArea: FrameLayout
@@ -391,13 +396,31 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
 
-        sidebarHandleLine = View(this).apply { setBackgroundColor(Palette.PANEL_DARK) }
-        // Drag the right edge to resize; the wide strip is the touch target, the line is what shows.
+        sidebarHandleLine = View(this)
+        sidebarGrip = View(this).apply {
+            background = GradientDrawable().apply { cornerRadius = dp(2).toFloat() }
+        }
+        // Drag the right edge to resize; the wide strip is the touch target, the line and the grip are what show.
         sidebarHandle = FrameLayout(this).apply {
             contentDescription = getString(R.string.sidebar_width)
+            tooltipText = getString(R.string.sidebar_width_hint)
             pointerIcon = PointerIcon.getSystemIcon(context, PointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW)
             addView(sidebarHandleLine, FrameLayout.LayoutParams(dp(1), MATCH_PARENT, Gravity.END))
-            setOnTouchListener(SidebarResizer())
+            addView(sidebarGrip, FrameLayout.LayoutParams(dp(SIDEBAR_GRIP_WIDTH_DP), dp(SIDEBAR_GRIP_HEIGHT_DP), Gravity.CENTER))
+            val resizer = SidebarResizer()
+            setOnTouchListener(resizer)
+            setOnHoverListener { _, e -> resizer.hover(e) }
+        }
+        sidebarWidthLabel = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(4).toFloat()
+                setColor(Palette.ACCENT)
+            }
+            elevation = dp(2).toFloat()
+            visibility = View.GONE
         }
         sidebar = FrameLayout(this).apply {
             setBackgroundColor(Palette.PANEL)
@@ -408,7 +431,11 @@ class MainActivity : Activity() {
                 addView(tabScroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             }, MATCH_PARENT, MATCH_PARENT)
             addView(sidebarHandle, FrameLayout.LayoutParams(dp(SIDEBAR_HANDLE_DP), MATCH_PARENT, Gravity.END))
+            addView(sidebarWidthLabel, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).apply {
+                marginEnd = dp(SIDEBAR_HANDLE_DP)
+            })
         }
+        showSidebarResize(SidebarResizeLook.IDLE)
         // Compact only: dims the page behind the drawer; tapping it closes the drawer.
         scrim = View(this).apply {
             setBackgroundColor(0x80000000.toInt())
@@ -1546,8 +1573,8 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun sidebarWidthDp(): Int = SidebarWidth.clamp(
-        prefs.getInt(KEY_SIDEBAR_WIDTH, SidebarWidth.DEFAULT_DP),
+    private fun sidebarWidthDp(widthDp: Int = prefs.getInt(KEY_SIDEBAR_WIDTH, SidebarWidth.DEFAULT_DP)): Int = SidebarWidth.clamp(
+        widthDp,
         resources.configuration.screenWidthDp,
         compact,
     )
@@ -1564,35 +1591,90 @@ class MainActivity : Activity() {
         }
     }
 
+    private enum class SidebarResizeLook { IDLE, HOVERED, DRAGGING }
+
+    /** Shows how far the resize has gone: a dim grip at rest, a lit edge on hover, and a tinted, outlined sidebar with its width while dragging. */
+    private fun showSidebarResize(look: SidebarResizeLook) {
+        val lit = look != SidebarResizeLook.IDLE
+        val dragging = look == SidebarResizeLook.DRAGGING
+        sidebarHandleLine.setBackgroundColor(if (lit) Palette.ACCENT else Palette.PANEL_DARK)
+        sidebarHandleLine.layoutParams = sidebarHandleLine.layoutParams.apply { width = dp(if (dragging) 3 else 1) }
+        (sidebarGrip.background as GradientDrawable).setColor(if (lit) Palette.ACCENT else Palette.MUTED)
+        sidebarGrip.alpha = if (lit) 1f else SIDEBAR_GRIP_IDLE_ALPHA
+        sidebar.foreground = if (dragging) {
+            GradientDrawable().apply {
+                setColor(Palette.ACCENT and 0x00FFFFFF or SIDEBAR_RESIZE_TINT_ALPHA)
+                setStroke(dp(1), Palette.ACCENT)
+            }
+        } else {
+            null
+        }
+        sidebarWidthLabel.visibility = if (dragging) View.VISIBLE else View.GONE
+    }
+
+    /** Puts the width being dragged to, and whether it hit a bound, on the label beside the edge. */
+    private fun showSidebarWidthLabel(widthDp: Int) {
+        sidebarWidthLabel.text = when (SidebarWidth.limitOf(widthDp, resources.configuration.screenWidthDp, compact)) {
+            SidebarWidth.Limit.MIN -> getString(R.string.sidebar_width_min, widthDp)
+            SidebarWidth.Limit.MAX -> getString(R.string.sidebar_width_max, widthDp)
+            SidebarWidth.Limit.NONE -> getString(R.string.sidebar_width_value, widthDp)
+        }
+    }
+
+    /** Drags the sidebar's edge to resize it; a double tap (double-click) goes back to the default width. */
     private inner class SidebarResizer : View.OnTouchListener {
         private var startX = 0f
         private var startWidthDp = 0
         private var widthDp = 0
+        private var dragging = false
+        private var hovered = false
+        private val doubleTap = GestureDetector(this@MainActivity, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                widthDp = sidebarWidthDp(SidebarWidth.DEFAULT_DP)
+                applySidebarWidth(widthDp)
+                prefs.edit().putInt(KEY_SIDEBAR_WIDTH, widthDp).apply()
+                return true
+            }
+        })
+
+        /** Lights the edge while a mouse pointer is over it. */
+        fun hover(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_HOVER_ENTER -> hovered = true
+                MotionEvent.ACTION_HOVER_EXIT -> hovered = false
+                else -> return false
+            }
+            if (!dragging) showSidebarResize(if (hovered) SidebarResizeLook.HOVERED else SidebarResizeLook.IDLE)
+            return false
+        }
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouch(v: View, event: MotionEvent): Boolean {
+            // On the second tap the reset is stored first, so the drag that ACTION_DOWN starts begins from it.
+            doubleTap.onTouchEvent(event)
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     startX = event.rawX
                     startWidthDp = sidebarWidthDp()
                     widthDp = startWidthDp
+                    dragging = true
                     v.parent?.requestDisallowInterceptTouchEvent(true)
-                    sidebarHandleLine.setBackgroundColor(Palette.ACCENT)
+                    v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    showSidebarWidthLabel(widthDp)
+                    showSidebarResize(SidebarResizeLook.DRAGGING)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (event.rawX - startX) / resources.displayMetrics.density
-                    val next = SidebarWidth.clamp(
-                        startWidthDp + dx.toInt(),
-                        resources.configuration.screenWidthDp,
-                        compact,
-                    )
+                    val next = sidebarWidthDp(startWidthDp + dx.toInt())
                     if (next != widthDp) {
                         widthDp = next
                         applySidebarWidth(next)
+                        showSidebarWidthLabel(next)
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    sidebarHandleLine.setBackgroundColor(Palette.PANEL_DARK)
+                    dragging = false
+                    showSidebarResize(if (hovered) SidebarResizeLook.HOVERED else SidebarResizeLook.IDLE)
                     prefs.edit().putInt(KEY_SIDEBAR_WIDTH, widthDp).apply()
                 }
                 else -> return false
@@ -2311,6 +2393,10 @@ class MainActivity : Activity() {
         const val COMPACT_WIDTH_DP = 600
         const val KEY_SIDEBAR_WIDTH = "sidebar_width"
         const val SIDEBAR_HANDLE_DP = 12
+        const val SIDEBAR_GRIP_WIDTH_DP = 4
+        const val SIDEBAR_GRIP_HEIGHT_DP = 40
+        const val SIDEBAR_GRIP_IDLE_ALPHA = 0.5f
+        const val SIDEBAR_RESIZE_TINT_ALPHA = 0x1A000000
         const val REQUEST_FILE = 1
         const val REQUEST_EXPORT_SETTINGS = 2
         const val REQUEST_IMPORT_SETTINGS = 3

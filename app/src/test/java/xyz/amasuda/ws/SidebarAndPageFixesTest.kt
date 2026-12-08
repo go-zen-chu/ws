@@ -24,6 +24,20 @@ class SidebarAndPageFixesTest {
     }
 
     @Test
+    fun aDraggedWidthSaysWhichBoundItReached() {
+        // If the width is the minimum, it should report MIN.
+        assertEquals(SidebarWidth.Limit.MIN, SidebarWidth.limitOf(SidebarWidth.MIN_DP, 1920, compact = false))
+        // If the width is the window's share (60% of 800 on wide), it should report MAX.
+        assertEquals(SidebarWidth.Limit.MAX, SidebarWidth.limitOf(480, 800, compact = false))
+        // If the width is the absolute maximum on a big window, it should report MAX.
+        assertEquals(SidebarWidth.Limit.MAX, SidebarWidth.limitOf(SidebarWidth.MAX_DP, 1920, compact = false))
+        // If the width is between the bounds, it should report NONE.
+        assertEquals(SidebarWidth.Limit.NONE, SidebarWidth.limitOf(300, 1920, compact = false))
+        // If the window is so small that min and max meet, it should report MIN.
+        assertEquals(SidebarWidth.Limit.MIN, SidebarWidth.limitOf(SidebarWidth.MIN_DP, 100, compact = true))
+    }
+
+    @Test
     fun iconOnlyTabsUseTheNarrowRail() {
         assertEquals(SidebarWidth.RAIL_DP, SidebarWidth.of(TabDisplay.ICON, 300, 1920, compact = false))
         assertEquals(300, SidebarWidth.of(TabDisplay.ICON_AND_TITLE, 300, 1920, compact = false))
