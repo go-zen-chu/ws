@@ -13,6 +13,9 @@ class BrowserTab(
 ) {
     var webView: WebView? = null
 
+    /** The user scripts of the tab's WebView; replaced with it. */
+    var userScripts: UserScriptBridge? = null
+
     /** The page's last snapshot, covering [webView] while it loads again after the app or its renderer was ended. */
     var snapshot: View? = null
 
