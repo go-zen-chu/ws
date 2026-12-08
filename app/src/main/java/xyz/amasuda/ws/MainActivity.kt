@@ -1597,14 +1597,21 @@ class MainActivity : Activity() {
     private fun showSidebarResize(look: SidebarResizeLook) {
         val lit = look != SidebarResizeLook.IDLE
         val dragging = look == SidebarResizeLook.DRAGGING
-        sidebarHandleLine.setBackgroundColor(if (lit) Palette.ACCENT else Palette.PANEL_DARK)
-        sidebarHandleLine.layoutParams = sidebarHandleLine.layoutParams.apply { width = dp(if (dragging) 3 else 1) }
-        (sidebarGrip.background as GradientDrawable).setColor(if (lit) Palette.ACCENT else Palette.MUTED)
+        val edgeColor = when (look) {
+            SidebarResizeLook.IDLE -> Palette.PANEL_DARK
+            SidebarResizeLook.HOVERED -> Palette.ACCENT
+            SidebarResizeLook.DRAGGING -> Palette.ACCENT_STRONG
+        }
+        sidebarHandleLine.setBackgroundColor(edgeColor)
+        sidebarHandleLine.layoutParams = sidebarHandleLine.layoutParams.apply {
+            width = dp(if (dragging) SIDEBAR_DRAG_LINE_DP else 1)
+        }
+        (sidebarGrip.background as GradientDrawable).setColor(if (lit) edgeColor else Palette.MUTED)
         sidebarGrip.alpha = if (lit) 1f else SIDEBAR_GRIP_IDLE_ALPHA
         sidebar.foreground = if (dragging) {
             GradientDrawable().apply {
-                setColor(Palette.ACCENT and 0x00FFFFFF or SIDEBAR_RESIZE_TINT_ALPHA)
-                setStroke(dp(1), Palette.ACCENT)
+                setColor(Palette.ACCENT_STRONG and 0x00FFFFFF or SIDEBAR_RESIZE_TINT_ALPHA)
+                setStroke(dp(2), Palette.ACCENT_STRONG)
             }
         } else {
             null
@@ -2396,7 +2403,8 @@ class MainActivity : Activity() {
         const val SIDEBAR_GRIP_WIDTH_DP = 4
         const val SIDEBAR_GRIP_HEIGHT_DP = 40
         const val SIDEBAR_GRIP_IDLE_ALPHA = 0.5f
-        const val SIDEBAR_RESIZE_TINT_ALPHA = 0x1A000000
+        const val SIDEBAR_RESIZE_TINT_ALPHA = 0x2E000000
+        const val SIDEBAR_DRAG_LINE_DP = 6
         const val REQUEST_FILE = 1
         const val REQUEST_EXPORT_SETTINGS = 2
         const val REQUEST_IMPORT_SETTINGS = 3

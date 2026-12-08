@@ -10,6 +10,9 @@ object Palette {
     val INPUT = 0xFF3C3C3C.toInt()
     val SELECTED = 0xFF37373D.toInt()
     val ACCENT = 0xFF0E639C.toInt()
+
+    /** A brighter accent for feedback that must stand out, such as the sidebar being resized. */
+    val ACCENT_STRONG = 0xFF2F8FE0.toInt()
     val TEXT = 0xFFCCCCCC.toInt()
     val MUTED = 0xFF8B8B8B.toInt()
 }
