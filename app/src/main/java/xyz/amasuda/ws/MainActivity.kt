@@ -494,13 +494,18 @@ class MainActivity : Activity() {
         sidebarGrip = View(this).apply {
             background = GradientDrawable().apply { cornerRadius = dp(2).toFloat() }
         }
-        // Drag the right edge to resize; the wide strip is the touch target, the line and the grip are what show.
+        // Drag the right edge to resize; the strip around the edge (see SidebarEdge) is the touch target, the line
+        // and the grip are what show. It sits over both the sidebar and the page, so it is a sibling of the sidebar.
         sidebarHandle = FrameLayout(this).apply {
             contentDescription = getString(R.string.sidebar_width)
             tooltipText = getString(R.string.sidebar_width_hint)
             pointerIcon = PointerIcon.getSystemIcon(context, PointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW)
-            addView(sidebarHandleLine, FrameLayout.LayoutParams(dp(1), MATCH_PARENT, Gravity.END))
-            addView(sidebarGrip, FrameLayout.LayoutParams(dp(SIDEBAR_GRIP_WIDTH_DP), dp(SIDEBAR_GRIP_HEIGHT_DP), Gravity.CENTER))
+            // Above the sidebar's elevation, which would otherwise draw over it and take its touches.
+            elevation = dp(SIDEBAR_ELEVATION_DP + 1).toFloat()
+            addView(sidebarHandleLine, FrameLayout.LayoutParams(dp(1), MATCH_PARENT, Gravity.START))
+            addView(sidebarGrip, FrameLayout.LayoutParams(dp(SIDEBAR_GRIP_WIDTH_DP), dp(SIDEBAR_GRIP_HEIGHT_DP), Gravity.START or Gravity.CENTER_VERTICAL).apply {
+                marginStart = dp(SidebarEdge.INSIDE_DP / 2) - dp(SIDEBAR_GRIP_WIDTH_DP) / 2
+            })
             val resizer = SidebarResizer()
             setOnTouchListener(resizer)
             setOnHoverListener { _, e -> resizer.hover(e) }
@@ -519,15 +524,14 @@ class MainActivity : Activity() {
         sidebar = FrameLayout(this).apply {
             id = R.id.sidebar
             setBackgroundColor(Palette.PANEL)
-            elevation = dp(8).toFloat()
+            elevation = dp(SIDEBAR_ELEVATION_DP).toFloat()
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(tabHeader, MATCH_PARENT, WRAP_CONTENT)
                 addView(tabScroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             }, MATCH_PARENT, MATCH_PARENT)
-            addView(sidebarHandle, FrameLayout.LayoutParams(dp(SIDEBAR_HANDLE_DP), MATCH_PARENT, Gravity.END))
             addView(sidebarWidthLabel, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).apply {
-                marginEnd = dp(SIDEBAR_HANDLE_DP)
+                marginEnd = dp(SidebarEdge.INSIDE_DP)
             })
         }
         showSidebarResize(SidebarResizeLook.IDLE)
@@ -612,6 +616,7 @@ class MainActivity : Activity() {
             addView(content, MATCH_PARENT, MATCH_PARENT)
             addView(scrim, MATCH_PARENT, MATCH_PARENT)
             addView(sidebar, FrameLayout.LayoutParams(dp(SidebarWidth.DEFAULT_DP), MATCH_PARENT, Gravity.START))
+            addView(sidebarHandle, FrameLayout.LayoutParams(0, MATCH_PARENT, Gravity.START))
         }
 
         val root = LinearLayout(this).apply {
@@ -756,7 +761,7 @@ class MainActivity : Activity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = if (iconOnly) Gravity.CENTER else Gravity.CENTER_VERTICAL
-            minimumHeight = dp(TOUCH_TARGET_DP)
+            minimumHeight = dp(tabRowDp())
             setPadding(dp(if (iconOnly) 0 else 8), 0, dp(if (showClose) 0 else 8), 0)
             val base = GradientDrawable().apply {
                 cornerRadius = dp(4).toFloat()
@@ -783,8 +788,8 @@ class MainActivity : Activity() {
                     textSize = 15f
                     gravity = Gravity.CENTER
                     setTextColor(Palette.MUTED)
-                    minWidth = dp(TOUCH_TARGET_DP)
-                    minHeight = dp(TOUCH_TARGET_DP)
+                    minWidth = dp(tabRowDp())
+                    minHeight = dp(tabRowDp())
                     contentDescription = getString(R.string.close_tab_named, tab.label(home))
                     tooltipText = withShortcut(getString(R.string.close), ShortcutAction.CLOSE_TAB)
                     setOnClickListener { closeTab(tabs.indexOf(tab)) }
@@ -901,7 +906,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = if (iconOnly) Gravity.CENTER else Gravity.CENTER_VERTICAL
             // The whole header toggles the group, so its height is the chevron's touch target.
-            minimumHeight = dp(GROUP_HEADER_MIN_DP)
+            minimumHeight = dp(tabRowDp())
             setPadding(dp(if (iconOnly) 0 else 4), 0, dp(if (iconOnly) 0 else 8), 0)
             val chevron = dp(if (iconOnly) GROUP_CHEVRON_RAIL_DP else GROUP_CHEVRON_DP)
             addView(ImageView(context).apply {
@@ -936,7 +941,7 @@ class MainActivity : Activity() {
             alpha = if (group.id == dragGroup) DRAGGED_TAB_ALPHA else 1f
             setOnLongClickListener { startGroupDrag(it, group.id) }
             setOnContextClickListener { groupMenu(it, group.id); true }
-            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) }
+            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(if (compact) 4 else 2) }
         }
     }
 
@@ -987,7 +992,7 @@ class MainActivity : Activity() {
         val iconOnly = tabDisplay == TabDisplay.ICON
         tabHeader.orientation = if (iconOnly) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
         tabHeaderLabel.visibility = if (iconOnly) View.GONE else View.VISIBLE
-        sidebarHandle.visibility = if (iconOnly) View.GONE else View.VISIBLE
+        sidebarHandle.visibility = if (iconOnly || sidebar.visibility != View.VISIBLE) View.GONE else View.VISIBLE
         // The rail is exactly one touch target wide, so its rows take the full width.
         tabList.setPadding(dp(if (iconOnly) 0 else 4), 0, dp(if (iconOnly) 0 else 4), dp(12))
     }
@@ -2016,7 +2021,14 @@ class MainActivity : Activity() {
     private fun applyWindowSize() {
         wideOnly.forEach { it.visibility = if (compact) View.GONE else View.VISIBLE }
         applySidebar()
+        renderTabs()
     }
+
+    /**
+     * Height of tab rows and group headers (and the width of their ×). Phones get full touch targets; wide windows
+     * (DeX, used with a mouse or trackpad) get a dense list whose rows still exceed WCAG 2.5.8's 24px minimum.
+     */
+    private fun tabRowDp(): Int = if (compact) TOUCH_TARGET_DP else POINTER_TARGET_DP
 
     private fun applySidebar() {
         val show = prefs.getBoolean(sidebarKey(), !compact)
@@ -2040,6 +2052,11 @@ class MainActivity : Activity() {
     /** Sizes the sidebar and, on wide windows, moves the page next to it. */
     private fun applySidebarWidth(widthDp: Int) {
         sidebar.layoutParams = (sidebar.layoutParams as FrameLayout.LayoutParams).apply { width = dp(widthDp) }
+        sidebarHandle.layoutParams = (sidebarHandle.layoutParams as FrameLayout.LayoutParams).apply {
+            width = dp(SidebarEdge.widthDp(compact))
+            leftMargin = dp(SidebarEdge.startDp(widthDp))
+            marginStart = leftMargin
+        }
         // Reassign the params (not just mutate them): a changed marginStart is not re-resolved
         // after the first layout, which left a blank strip where a hidden sidebar used to be.
         val inset = if (sidebar.visibility == View.VISIBLE && !compact) dp(widthDp) else 0
@@ -2061,8 +2078,10 @@ class MainActivity : Activity() {
             SidebarResizeLook.DRAGGING -> Palette.ACCENT_STRONG
         }
         sidebarHandleLine.setBackgroundColor(edgeColor)
-        sidebarHandleLine.layoutParams = sidebarHandleLine.layoutParams.apply {
+        // The line runs along the inside of the sidebar's edge, which is SidebarEdge.INSIDE_DP into the handle.
+        sidebarHandleLine.layoutParams = (sidebarHandleLine.layoutParams as FrameLayout.LayoutParams).apply {
             width = dp(if (dragging) SIDEBAR_DRAG_LINE_DP else 1)
+            marginStart = dp(SidebarEdge.INSIDE_DP) - width
         }
         (sidebarGrip.background as GradientDrawable).setColor(if (lit) edgeColor else Palette.MUTED)
         sidebarGrip.alpha = if (lit) 1f else SIDEBAR_GRIP_IDLE_ALPHA
@@ -3051,7 +3070,7 @@ class MainActivity : Activity() {
         const val KEY_FULLSCREEN = "fullscreen"
         const val COMPACT_WIDTH_DP = 600
         const val KEY_SIDEBAR_WIDTH = "sidebar_width"
-        const val SIDEBAR_HANDLE_DP = 12
+        const val SIDEBAR_ELEVATION_DP = 8
         const val SIDEBAR_GRIP_WIDTH_DP = 4
         const val SIDEBAR_GRIP_HEIGHT_DP = 40
         const val SIDEBAR_GRIP_IDLE_ALPHA = 0.5f
@@ -3080,6 +3099,9 @@ class MainActivity : Activity() {
 
         /** The smallest size of anything tappable (Android's accessibility guideline). */
         const val TOUCH_TARGET_DP = 48
+
+        /** The tab list's target size on wide windows, where a pointer is the main input (see [tabRowDp]). */
+        const val POINTER_TARGET_DP = 32
         const val ADDRESS_INSET_DP = 6
         const val DRAGGED_TAB_ALPHA = 0.4f
         const val TAB_SWIPE_RED = 0xFFC42B1C.toInt()
@@ -3098,7 +3120,6 @@ class MainActivity : Activity() {
         const val DROP_BOX_FILL_ALPHA = 0x33
         const val GROUP_BADGE_DP = 18
         const val GROUP_DOT_DP = 8
-        const val GROUP_HEADER_MIN_DP = TOUCH_TARGET_DP
         const val GROUP_CHEVRON_DP = 20
         const val GROUP_CHEVRON_RAIL_DP = 16
         const val GROUP_ACCENT_DP = 2

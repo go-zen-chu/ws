@@ -139,7 +139,12 @@ class AccessibilityTest {
          */
         fun accessibilityErrors(root: View): List<AccessibilityHierarchyCheckResult> {
             val hierarchy = AccessibilityHierarchyAndroid.newBuilder(root).build()
-            val parameters = Parameters().apply { putScreenCapture(BitmapImage(render(root))) }
+            val parameters = Parameters().apply {
+                putScreenCapture(BitmapImage(render(root)))
+                // Wide windows (DeX) are used with a mouse or trackpad, so the tab list is dense there (32dp rows,
+                // above WCAG 2.5.8's 24px minimum); phones keep ATF's default 48dp.
+                if (root.resources.configuration.screenWidthDp >= COMPACT_WIDTH_DP) putCustomTouchTargetSize(POINTER_TARGET_DP)
+            }
             val dimmed = root.findViewById<View>(R.id.scrim)?.takeIf { it.isShown }?.let(::screenBounds)
             return AccessibilityCheckPreset.getAccessibilityHierarchyChecksForPreset(AccessibilityCheckPreset.LATEST)
                 .flatMap { it.runCheckOnHierarchy(hierarchy, null, parameters) }
@@ -158,6 +163,9 @@ class AccessibilityTest {
             val bounds = element.boundsInScreen
             return dimmed.contains(bounds.left, bounds.top, bounds.right, bounds.bottom)
         }
+
+        private const val COMPACT_WIDTH_DP = 600
+        private const val POINTER_TARGET_DP = 32
 
         private val CONTRAST_CHECKS = setOf("TextContrastCheck", "ImageContrastCheck")
 
