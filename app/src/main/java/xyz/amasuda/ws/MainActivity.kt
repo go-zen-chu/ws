@@ -25,6 +25,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.LayerDrawable
 import android.net.Uri
 import android.os.Build
@@ -441,10 +442,13 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO
             setSelectAllOnFocus(true)
-            background = GradientDrawable().apply {
+            // A full-height touch target, with the pill drawn smaller inside it.
+            minHeight = dp(TOUCH_TARGET_DP)
+            val pill = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
                 setColor(Palette.INPUT)
             }
+            background = InsetDrawable(pill, 0, dp(ADDRESS_INSET_DP), 0, dp(ADDRESS_INSET_DP))
             setPadding(dp(14), dp(6), dp(14), dp(6))
             setOnEditorActionListener { _, actionId, event ->
                 val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
@@ -472,7 +476,7 @@ class MainActivity : Activity() {
             )
             addView(iconButton("⟳", getString(R.string.reload), ShortcutAction.RELOAD) { reload() })
             addView(address, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            addView(iconButton("★", getString(R.string.section_stars), ShortcutAction.SHOW_STARS) { showStarMenu(it) }.also { starButton = it })
+            addView(iconButton("★", getString(R.string.stars_menu), ShortcutAction.SHOW_STARS) { showStarMenu(it) }.also { starButton = it })
             addView(
                 iconButton("⛶", getString(R.string.fullscreen), ShortcutAction.TOGGLE_FULLSCREEN) { setFullscreen(!fullscreen) }
                     .also { wideOnly += it },
@@ -513,6 +517,7 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
         sidebar = FrameLayout(this).apply {
+            id = R.id.sidebar
             setBackgroundColor(Palette.PANEL)
             elevation = dp(8).toFloat()
             addView(LinearLayout(context).apply {
@@ -528,8 +533,10 @@ class MainActivity : Activity() {
         showSidebarResize(SidebarResizeLook.IDLE)
         // Compact only: dims the page behind the drawer; tapping it closes the drawer.
         scrim = View(this).apply {
+            id = R.id.scrim
             setBackgroundColor(0x80000000.toInt())
             visibility = View.GONE
+            contentDescription = getString(R.string.hide_sidebar)
             setOnClickListener { setSidebarVisible(false) }
         }
 
@@ -640,8 +647,8 @@ class MainActivity : Activity() {
         typeface = Typeface.MONOSPACE
         setTextColor(Palette.TEXT)
         gravity = Gravity.CENTER
-        minWidth = dp(40)
-        minHeight = dp(40)
+        minWidth = dp(TOUCH_TARGET_DP)
+        minHeight = dp(TOUCH_TARGET_DP)
         setPadding(dp(8), 0, dp(8), 0)
         val update = {
             val text = withShortcut(hint, action)
@@ -677,10 +684,11 @@ class MainActivity : Activity() {
 
     private fun sectionLabel(text: String) = TextView(this).apply {
         this.text = text
-        textSize = 11f
+        textSize = 12f
         letterSpacing = 0.08f
         setTextColor(Palette.MUTED)
         setPadding(dp(10), dp(16), dp(10), dp(4))
+        isAccessibilityHeading = true
     }
 
     private fun listRow(
@@ -691,6 +699,8 @@ class MainActivity : Activity() {
         highlighted: Boolean = false,
     ): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = dp(TOUCH_TARGET_DP)
         setPadding(dp(10), dp(7), dp(10), dp(7))
         background = if (highlighted) ColorDrawable(Palette.SELECTED) else rippleBackground()
         addView(TextView(context).apply {
@@ -746,8 +756,8 @@ class MainActivity : Activity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = if (iconOnly) Gravity.CENTER else Gravity.CENTER_VERTICAL
-            minimumHeight = dp(36)
-            setPadding(dp(if (iconOnly) 0 else 8), dp(6), dp(if (showClose) 4 else 8), dp(6))
+            minimumHeight = dp(TOUCH_TARGET_DP)
+            setPadding(dp(if (iconOnly) 0 else 8), 0, dp(if (showClose) 0 else 8), 0)
             val base = GradientDrawable().apply {
                 cornerRadius = dp(4).toFloat()
                 setColor(if (selected) Palette.SELECTED else Palette.PANEL)
@@ -773,7 +783,9 @@ class MainActivity : Activity() {
                     textSize = 15f
                     gravity = Gravity.CENTER
                     setTextColor(Palette.MUTED)
-                    minWidth = dp(28)
+                    minWidth = dp(TOUCH_TARGET_DP)
+                    minHeight = dp(TOUCH_TARGET_DP)
+                    contentDescription = getString(R.string.close_tab_named, tab.label(home))
                     tooltipText = withShortcut(getString(R.string.close), ShortcutAction.CLOSE_TAB)
                     setOnClickListener { closeTab(tabs.indexOf(tab)) }
                 })
@@ -976,28 +988,34 @@ class MainActivity : Activity() {
         tabHeader.orientation = if (iconOnly) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
         tabHeaderLabel.visibility = if (iconOnly) View.GONE else View.VISIBLE
         sidebarHandle.visibility = if (iconOnly) View.GONE else View.VISIBLE
+        // The rail is exactly one touch target wide, so its rows take the full width.
+        tabList.setPadding(dp(if (iconOnly) 0 else 4), 0, dp(if (iconOnly) 0 else 4), dp(12))
     }
 
     /** The tab's favicon, or a letter badge until the page has sent one. */
     private fun tabIcon(tab: BrowserTab): View {
         val icon = faviconStore.load(tab.url)
-        val view = if (icon != null) {
-            ImageView(this).apply { setImageBitmap(icon) }
-        } else {
-            TextView(this).apply {
-                text = if (tab.url.isBlank()) "⌂" else Favicons.fallbackLetter(tab.url, tab.title)
-                textSize = 10f
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                setTextColor(Palette.TEXT)
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(3).toFloat()
-                    setColor(Palette.INPUT)
-                }
+        if (icon != null) {
+            return ImageView(this).apply {
+                setImageBitmap(icon)
+                layoutParams = LinearLayout.LayoutParams(dp(TAB_ICON_DP), dp(TAB_ICON_DP))
             }
         }
-        view.layoutParams = LinearLayout.LayoutParams(dp(TAB_ICON_DP), dp(TAB_ICON_DP))
-        return view
+        // The letter may grow with the font scale, so the badge only has a minimum size.
+        return TextView(this).apply {
+            text = if (tab.url.isBlank()) "⌂" else Favicons.fallbackLetter(tab.url, tab.title)
+            textSize = 10f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Palette.TEXT)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(3).toFloat()
+                setColor(Palette.INPUT)
+            }
+            minWidth = dp(TAB_ICON_DP)
+            minHeight = dp(TAB_ICON_DP)
+            layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT)
+        }
     }
 
     /** Long-press picks a tab up to move it; releasing it without moving opens its menu instead. */
@@ -1563,7 +1581,8 @@ class MainActivity : Activity() {
         wv.destroy()
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
+    // The touch listener only watches: it consumes pinches (never clicks), so taps still reach the WebView's own click handling.
+    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     private fun attachWebView(tab: BrowserTab): WebView {
         val wv = WebView(this)
         wv.settings.apply {
@@ -2003,6 +2022,9 @@ class MainActivity : Activity() {
         val show = prefs.getBoolean(sidebarKey(), !compact)
         sidebar.visibility = if (show) View.VISIBLE else View.GONE
         scrim.visibility = if (show && compact) View.VISIBLE else View.GONE
+        // The drawer covers the page, so screen readers should not reach what is underneath it.
+        content.importantForAccessibility =
+            if (show && compact) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         applyTabHeader()
         applySidebarWidth(
             SidebarWidth.of(tabDisplay, prefs.getInt(KEY_SIDEBAR_WIDTH, SidebarWidth.DEFAULT_DP), resources.configuration.screenWidthDp, compact),
@@ -2992,6 +3014,7 @@ class MainActivity : Activity() {
         setText(value)
         setSingleLine()
         setSelectAllOnFocus(true)
+        minHeight = dp(TOUCH_TARGET_DP)
     }
 
     private fun form(vararg views: View) = LinearLayout(this).apply {
@@ -3054,6 +3077,10 @@ class MainActivity : Activity() {
         const val MODE_INDICATOR_ANIM_MS = 250L
         const val MODE_INDICATOR_FOLDED_SCALE = 0.2f
         const val TAB_ICON_DP = 16
+
+        /** The smallest size of anything tappable (Android's accessibility guideline). */
+        const val TOUCH_TARGET_DP = 48
+        const val ADDRESS_INSET_DP = 6
         const val DRAGGED_TAB_ALPHA = 0.4f
         const val TAB_SWIPE_RED = 0xFFC42B1C.toInt()
         const val TAB_SWIPE_IDLE_ALPHA = 0.55f
@@ -3071,7 +3098,7 @@ class MainActivity : Activity() {
         const val DROP_BOX_FILL_ALPHA = 0x33
         const val GROUP_BADGE_DP = 18
         const val GROUP_DOT_DP = 8
-        const val GROUP_HEADER_MIN_DP = 48
+        const val GROUP_HEADER_MIN_DP = TOUCH_TARGET_DP
         const val GROUP_CHEVRON_DP = 20
         const val GROUP_CHEVRON_RAIL_DP = 16
         const val GROUP_ACCENT_DP = 2

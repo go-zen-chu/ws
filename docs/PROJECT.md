@@ -253,6 +253,14 @@ wide (DeX)                                    compact (phone)
 - Icons are characters for now (☰ ← → ⟳ ★ ⛶ >_ ⋮) at 20sp; search tabs is a vector drawable (`ic_search`) since no font has a clear search glyph
 - The menu ⋮ leaves out tab operations the tab list already has (new tab, search, pin / unpin, groups, tab display); their shortcuts still work. Only "Reopen closed tab" stays, as it has no button
 
+### Accessibility
+
+- Everything tappable is at least **48dp × 48dp** (`TOUCH_TARGET_DP`): toolbar buttons, tab rows and their ×, group headers, list rows, text fields. The address bar is 48dp tall with its pill drawn smaller inside; on the icon rail the rows fill the full 48dp width
+- Text has at least **4.5:1 contrast** on its background; `Palette.MUTED` is the dimmest grey that meets it on every panel color
+- Every control has a label for screen readers (icon buttons, ×: "Close <tab>", the drawer's dim area: "Hide the tab list"), with no two controls sharing one (the ★ button is "Stars menu", the Home heading "Stars"). Section labels are headings
+- While the phone drawer is open, the page behind it is hidden from screen readers
+- Checked on every PR (see [Accessibility checks](#accessibility-checks))
+
 ## Architecture
 
 ### Principles
@@ -261,6 +269,15 @@ wide (DeX)                                    compact (phone)
   - Why: to stay small and hard to break with builds and updates, and to keep JVM unit tests easy
 - Persistence is JSON (`org.json`) in `SharedPreferences` (`ws`)
 - Logic that does not depend on the Android framework (URL parsing, JSON conversion, keymaps) is kept separate and checked with JVM unit tests
+
+### Accessibility checks
+
+- **Android Lint** fails the build on its accessibility checks (`ClickableViewAccessibility`, `ContentDescription`, `GetContentDescriptionOverride`, `KeyboardInaccessibleWidget`, `LabelFor`, `SmallSp`, `SpUsage`; see `lint` in `app/build.gradle.kts`)
+- **`AccessibilityTest`** runs Google's Accessibility Test Framework (ATF, latest preset) on the JVM with Robolectric: it launches `MainActivity` with a seeded session (pinned tab, Home, an open and a collapsed group) and checks the wide window (each tab display, English and Japanese), the phone with the drawer open and with Home, and the tab search dialog. Contrast is judged on a real rendering (`@GraphicsMode(NATIVE)`), and ATF warnings (contrast, duplicate labels) fail like errors
+- Intended exceptions are listed in `AccessibilityTest.isIntended` with the reason (the user-sized sidebar's fixed width; the dimmed page behind the open drawer)
+- `AccessibilityCheckerTest` makes sure the checks really catch low contrast, small targets, missing and duplicate labels under Robolectric
+- Test-only dependencies: Robolectric and ATF (they need `android.useAndroidX=true`; the app itself still has no dependencies). Robolectric runs SDK 35 (`src/test/resources/robolectric.properties`) because SDK 36 needs Java 21 and the build uses 17
+- They run in CI's `build` job (`testReleaseUnitTest lintRelease`), which is the required check for `preview-release` and `main`
 
 ### Files
 
@@ -288,7 +305,7 @@ wide (DeX)                                    compact (phone)
 | `UserScriptHttp.kt` | `HttpFetcher` / `UrlConnectionFetcher` (requests outside the page, with the WebView's cookies through `CookieJar`), `XhrRequest` (a `GM_xmlhttpRequest` call and its answer) |
 | `UserScriptBridge.kt` | `UserScriptBridge` (one tab's scripts: what to inject per document, the `wsUserScripts` interface and its checks, `WS.run`'s allowed actions), `UserScriptHost` (what it needs from the app), `UserScriptRuntime` (the injected GM_* and `WS.*` APIs) |
 | `Web.kt` | `UrlInput` (address bar input → URL), `UserAgent` (desktop UA), `LinkClicks` (Ctrl+click / middle-click), `PageFixes` (per-site CSS fixes), constants |
-| `Ui.kt` | Colors and `dp()`, `SidebarWidth` (sidebar width range and which bound a width has reached) |
+| `Ui.kt` | Colors (`Palette`) and `dp()`, `SidebarWidth` (sidebar width range and which bound a width has reached) |
 | `res/values/strings.xml` / `res/values-ja/strings.xml` | UI text in English (default) / Japanese |
 
 ### Stored data (SharedPreferences `ws`)
@@ -464,10 +481,13 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 
 ### Quality
 
-- [ ] UI tests (Robolectric or instrumented tests)
+- [ ] More UI tests with Robolectric (behavior, not only accessibility): tab drag, session restore, shortcuts
+- [ ] Accessibility checks for the other dialogs (shortcuts, sessions, user scripts) and the swipe / drag states
 - [ ] Split tab management, sidebar and dialogs out of `MainActivity` as it grows
 
 ### Done
+
+- [x] Accessibility checks on every PR (Android Lint + ATF under Robolectric) and the fixes they found: 48dp touch targets, contrast of muted text, labels for × and the drawer scrim, a distinct ★ label, headings, hiding the page behind the phone drawer
 
 - [x] A larger, clearer collapse chevron on group headers
 - [x] Drag a group's header to move the whole group
@@ -567,3 +587,4 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-12-12 | A group's header long-press starts a framework drag like a tab's, and a release without moving opens the group menu (right-click still opens it directly). A dropped group snaps out of other groups and the pinned tabs | Group headers only had a menu on long-press, so a drag never started. Reusing the tab drag keeps one gesture and the same drop line; snapping keeps groups adjacent without a separate drop mode |
 | 2026-12-12 | A collapsed group hides all its tabs, the shown one too (not Chrome's "keep the active tab visible"); its header is highlighted instead and the list scrolls to it | The owner wants a collapsed group to tidy the list away completely. Highlighting the header still tells where the shown page lives |
 | 2026-12-12 | Group headers use a vector chevron (`ic_chevron`, tinted with the text color, rotated for collapsed) instead of the ▾ / ▸ glyphs, and are at least 48dp tall | The 12sp glyphs were too small to read; a drawable renders the same on every device font, and since the whole header toggles the group, its height is the touch target |
+| 2026-12-12 | Check accessibility on every PR with Android Lint (accessibility issues as errors) and Google's ATF run by Robolectric on the JVM over real screens, failing on ATF warnings too; fix to 48dp touch targets everywhere, DeX included | No emulator in CI, and the UI is built in code, so lint alone sees little. ATF on a rendered window covers touch targets, contrast and labels like Lighthouse does for the web. Tab rows grow from 36dp to 48dp (like the group headers) since the same list is used by touch on DeX and phones |

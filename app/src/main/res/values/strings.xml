@@ -17,7 +17,10 @@
     <string name="sidebar_width_min">%1$d dp · min</string>
     <string name="sidebar_width_max">%1$d dp · max</string>
     <string name="close">Close</string>
+    <string name="close_tab_named">Close %1$s</string>
+    <string name="hide_sidebar">Hide the tab list</string>
     <string name="section_stars">Stars</string>
+    <string name="stars_menu">Stars menu</string>
     <string name="section_sessions">Sessions</string>
     <string name="home_session">Session: %1$s</string>
     <string name="home_tagline">A development workspace for Galaxy DeX</string>
