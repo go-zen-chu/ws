@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Install ws on this device from Termux.
 #
-#   scripts/install.sh preview [PR]   preview app (xyz.amasuda.ws.preview) from a PR's CI build;
-#                                     without PR, the newest open PR
+#   scripts/install.sh preview        preview app (xyz.amasuda.ws.preview) from the newest preview-release build
+#   scripts/install.sh preview PR     preview app from a PR's CI build
 #   scripts/install.sh release        app (xyz.amasuda.ws) from the latest GitHub Release
 #
 # By default the APK is handed to Android's installer (tap "Install" to confirm).
@@ -39,12 +39,20 @@ require_adb() {
 	fi
 }
 
-install_preview() {
-	local pr="${1:-}"
-	if [[ -z "$pr" ]]; then
-		pr=$(gh pr list -R "$REPO" --state open --limit 1 --json number -q '.[0].number')
-		[[ -n "$pr" ]] || { echo "No open PRs" >&2; exit 1; }
-	fi
+install_preview_release() {
+	local tag
+	tag=$(gh release list -R "$REPO" --limit 50 --json tagName,isPrerelease \
+		-q '[.[] | select(.isPrerelease and (.tagName | endswith("-preview")))][0].tagName // empty')
+	[[ -n "$tag" ]] || { echo "No preview pre-release yet (they are published on every merge to preview-release)" >&2; exit 1; }
+	WORK_DIR=$(mktemp -d)
+	gh release download "$tag" -R "$REPO" --pattern 'ws-preview-*.apk' -D "$WORK_DIR"
+	echo "Installing $tag as ws preview"
+	# -d: a PR build installed earlier can have a higher versionCode
+	install_apk "$WORK_DIR"/*.apk -d
+}
+
+install_preview_pr() {
+	local pr="$1"
 	local head
 	head=$(gh pr view "$pr" -R "$REPO" --json headRefOid -q .headRefOid)
 	# The build of the PR's current head, so a stale build is never installed by mistake.
@@ -91,7 +99,11 @@ install_apk() {
 case "${1:-}" in
 preview)
 	require_tools
-	install_preview "${2:-}"
+	if [[ -n "${2:-}" ]]; then
+		install_preview_pr "$2"
+	else
+		install_preview_release
+	fi
 	;;
 release)
 	require_tools
