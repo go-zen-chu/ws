@@ -52,6 +52,23 @@ object SidebarWidth {
     }
 }
 
+/**
+ * The strip that grabs the sidebar's edge for resizing, in dp. It straddles the edge: fingers and pointers aimed at
+ * the visible line land on either side of it, and a strip only inside the sidebar missed every press just past the line.
+ */
+object SidebarEdge {
+    /** How far the strip reaches into the sidebar, over the end of its rows. */
+    const val INSIDE_DP = 12
+
+    /** How far it reaches past the edge: further on phones (coarse fingers, only the drawer's dim area there). */
+    fun outsideDp(compact: Boolean): Int = if (compact) 24 else 8
+
+    fun widthDp(compact: Boolean): Int = INSIDE_DP + outsideDp(compact)
+
+    /** Where the strip starts, measured from the sidebar's start edge. */
+    fun startDp(sidebarWidthDp: Int): Int = sidebarWidthDp - INSIDE_DP
+}
+
 /** How the mode display at the bottom right shows an [InputMode]: its name, how to switch, and its colors. */
 data class ModeStyle(val name: Int, val help: Int, val dot: Int, val border: Int, val label: Int) {
     companion object {

@@ -494,13 +494,18 @@ class MainActivity : Activity() {
         sidebarGrip = View(this).apply {
             background = GradientDrawable().apply { cornerRadius = dp(2).toFloat() }
         }
-        // Drag the right edge to resize; the wide strip is the touch target, the line and the grip are what show.
+        // Drag the right edge to resize; the strip around the edge (see SidebarEdge) is the touch target, the line
+        // and the grip are what show. It sits over both the sidebar and the page, so it is a sibling of the sidebar.
         sidebarHandle = FrameLayout(this).apply {
             contentDescription = getString(R.string.sidebar_width)
             tooltipText = getString(R.string.sidebar_width_hint)
             pointerIcon = PointerIcon.getSystemIcon(context, PointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW)
-            addView(sidebarHandleLine, FrameLayout.LayoutParams(dp(1), MATCH_PARENT, Gravity.END))
-            addView(sidebarGrip, FrameLayout.LayoutParams(dp(SIDEBAR_GRIP_WIDTH_DP), dp(SIDEBAR_GRIP_HEIGHT_DP), Gravity.CENTER))
+            // Above the sidebar's elevation, which would otherwise draw over it and take its touches.
+            elevation = dp(SIDEBAR_ELEVATION_DP + 1).toFloat()
+            addView(sidebarHandleLine, FrameLayout.LayoutParams(dp(1), MATCH_PARENT, Gravity.START))
+            addView(sidebarGrip, FrameLayout.LayoutParams(dp(SIDEBAR_GRIP_WIDTH_DP), dp(SIDEBAR_GRIP_HEIGHT_DP), Gravity.START or Gravity.CENTER_VERTICAL).apply {
+                marginStart = dp(SidebarEdge.INSIDE_DP / 2) - dp(SIDEBAR_GRIP_WIDTH_DP) / 2
+            })
             val resizer = SidebarResizer()
             setOnTouchListener(resizer)
             setOnHoverListener { _, e -> resizer.hover(e) }
@@ -519,15 +524,14 @@ class MainActivity : Activity() {
         sidebar = FrameLayout(this).apply {
             id = R.id.sidebar
             setBackgroundColor(Palette.PANEL)
-            elevation = dp(8).toFloat()
+            elevation = dp(SIDEBAR_ELEVATION_DP).toFloat()
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(tabHeader, MATCH_PARENT, WRAP_CONTENT)
                 addView(tabScroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             }, MATCH_PARENT, MATCH_PARENT)
-            addView(sidebarHandle, FrameLayout.LayoutParams(dp(SIDEBAR_HANDLE_DP), MATCH_PARENT, Gravity.END))
             addView(sidebarWidthLabel, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).apply {
-                marginEnd = dp(SIDEBAR_HANDLE_DP)
+                marginEnd = dp(SidebarEdge.INSIDE_DP)
             })
         }
         showSidebarResize(SidebarResizeLook.IDLE)
@@ -612,6 +616,7 @@ class MainActivity : Activity() {
             addView(content, MATCH_PARENT, MATCH_PARENT)
             addView(scrim, MATCH_PARENT, MATCH_PARENT)
             addView(sidebar, FrameLayout.LayoutParams(dp(SidebarWidth.DEFAULT_DP), MATCH_PARENT, Gravity.START))
+            addView(sidebarHandle, FrameLayout.LayoutParams(0, MATCH_PARENT, Gravity.START))
         }
 
         val root = LinearLayout(this).apply {
@@ -987,7 +992,7 @@ class MainActivity : Activity() {
         val iconOnly = tabDisplay == TabDisplay.ICON
         tabHeader.orientation = if (iconOnly) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
         tabHeaderLabel.visibility = if (iconOnly) View.GONE else View.VISIBLE
-        sidebarHandle.visibility = if (iconOnly) View.GONE else View.VISIBLE
+        sidebarHandle.visibility = if (iconOnly || sidebar.visibility != View.VISIBLE) View.GONE else View.VISIBLE
         // The rail is exactly one touch target wide, so its rows take the full width.
         tabList.setPadding(dp(if (iconOnly) 0 else 4), 0, dp(if (iconOnly) 0 else 4), dp(12))
     }
@@ -2047,6 +2052,11 @@ class MainActivity : Activity() {
     /** Sizes the sidebar and, on wide windows, moves the page next to it. */
     private fun applySidebarWidth(widthDp: Int) {
         sidebar.layoutParams = (sidebar.layoutParams as FrameLayout.LayoutParams).apply { width = dp(widthDp) }
+        sidebarHandle.layoutParams = (sidebarHandle.layoutParams as FrameLayout.LayoutParams).apply {
+            width = dp(SidebarEdge.widthDp(compact))
+            leftMargin = dp(SidebarEdge.startDp(widthDp))
+            marginStart = leftMargin
+        }
         // Reassign the params (not just mutate them): a changed marginStart is not re-resolved
         // after the first layout, which left a blank strip where a hidden sidebar used to be.
         val inset = if (sidebar.visibility == View.VISIBLE && !compact) dp(widthDp) else 0
@@ -2068,8 +2078,10 @@ class MainActivity : Activity() {
             SidebarResizeLook.DRAGGING -> Palette.ACCENT_STRONG
         }
         sidebarHandleLine.setBackgroundColor(edgeColor)
-        sidebarHandleLine.layoutParams = sidebarHandleLine.layoutParams.apply {
+        // The line runs along the inside of the sidebar's edge, which is SidebarEdge.INSIDE_DP into the handle.
+        sidebarHandleLine.layoutParams = (sidebarHandleLine.layoutParams as FrameLayout.LayoutParams).apply {
             width = dp(if (dragging) SIDEBAR_DRAG_LINE_DP else 1)
+            marginStart = dp(SidebarEdge.INSIDE_DP) - width
         }
         (sidebarGrip.background as GradientDrawable).setColor(if (lit) edgeColor else Palette.MUTED)
         sidebarGrip.alpha = if (lit) 1f else SIDEBAR_GRIP_IDLE_ALPHA
@@ -3058,7 +3070,7 @@ class MainActivity : Activity() {
         const val KEY_FULLSCREEN = "fullscreen"
         const val COMPACT_WIDTH_DP = 600
         const val KEY_SIDEBAR_WIDTH = "sidebar_width"
-        const val SIDEBAR_HANDLE_DP = 12
+        const val SIDEBAR_ELEVATION_DP = 8
         const val SIDEBAR_GRIP_WIDTH_DP = 4
         const val SIDEBAR_GRIP_HEIGHT_DP = 40
         const val SIDEBAR_GRIP_IDLE_ALPHA = 0.5f
