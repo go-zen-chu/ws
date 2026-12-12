@@ -1,6 +1,6 @@
 # Install and update ws with just the Galaxy
 
-No PC. From **Termux** on the Galaxy, one command installs the latest ws or a PR's test build (ws preview).
+No PC. From **Termux** on the Galaxy, one command installs the latest ws or the latest test build (ws preview).
 The first-time setup takes about 15 minutes. After that it is "one command → one tap on the install screen".
 
 > Terms: an **APK** is an Android app's install file. **ws preview** is a separate app for checking PRs; it installs alongside your everyday ws and has its own data.
@@ -53,7 +53,7 @@ You can create and register it with Termux alone.
 ```sh
 pkg install openjdk-17
 cd ~
-# Two keys: ws (release) and ws preview (PR builds). Each asks for a password twice.
+# Two keys: ws (release) and ws preview (test builds). Each asks for a password twice.
 # Press Enter to skip the name questions, then answer yes
 keytool -genkeypair -v -keystore ws.jks -alias ws -keyalg RSA -keysize 4096 -validity 10000
 keytool -genkeypair -v -keystore ws-preview.jks -alias ws-preview -keyalg RSA -keysize 4096 -validity 10000
@@ -89,14 +89,14 @@ keytool -list -v -keystore ws-preview.jks -alias ws-preview | grep SHA256
 wsi release
 ```
 
-### Checking a PR (ws preview)
+### Checking the next release (ws preview)
 
 ```sh
-wsi preview 12   # install PR #12
-wsi preview      # install the newest open PR
+wsi preview      # install the newest preview-release build (what the next release will contain)
+wsi preview 12   # install PR #12 only
 ```
 
-It installs **only when CI succeeded on the PR's latest commit**. If CI is still running it says so and stops; wait a little and try again.
+`wsi preview 12` installs **only when CI succeeded on the PR's latest commit**. If CI is still running it says so and stops; wait a little and try again.
 
 ### When the install screen appears
 
@@ -108,7 +108,7 @@ It installs **only when CI succeeded on the PR's latest commit**. If CI is still
 
 | Symptom | Cause and fix |
 | --- | --- |
-| "App not installed" ("アプリはインストールされていません") | (1) Different signing key (a build from before step 4 is installed) → uninstall once and install again. (2) You installed a PR older than the one installed → uninstall ws preview and install again (losing preview data is fine) |
+| "App not installed" ("アプリはインストールされていません") | (1) Different signing key (a build from before step 4 is installed) → uninstall once and install again. (2) You installed a build older than the one installed (for example a PR build after a newer preview) → uninstall ws preview and install again (losing preview data is fine) |
 | "CI is failure" | The PR's build failed. Ask Claude to fix it |
 | `gh: command not found` etc. | Redo steps 1–2 |
 | `HTTP 401` / `HTTP 403` | Run `gh auth login` again |
@@ -124,7 +124,7 @@ It installs **only when CI succeeded on the PR's latest commit**. If CI is still
 | ws | `https://github.com/go-zen-chu/ws` | Defaults (pre-releases off): only releases from main |
 | ws preview | `https://github.com/go-zen-chu/ws` | "Include prereleases" ON, "Filter release titles by regular expression" `^ws preview` |
 
-- ws preview follows **the newest PR build** (each PR's build is a pre-release `v<version>-pr<N>`, deleted when the PR closes). To check a specific PR, use `wsi preview <N>`
+- ws preview follows **the newest preview-release build** (every merge into `preview-release` publishes a pre-release `v<version>-preview`; the newest 5 are kept). To check a specific PR, use `wsi preview <N>`
 - Pre-releases are never marked "Latest", so the ws entry never picks up a preview build
 
 ### Install without tapping (advanced)

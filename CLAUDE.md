@@ -21,4 +21,7 @@ Design, architecture, TODOs and the decision log are in [docs/PROJECT.md](docs/P
 - Consider usability on both DeX (600dp wide or more) and phones (under 600dp)
 - Keep logic that does not depend on Android outside `MainActivity`, and write JVM unit tests for it in `app/src/test`
 - Check: `./gradlew testReleaseUnitTest lintRelease assembleRelease assembleDebug` (same as CI)
-- Submit changes as PRs. Test on a device with the preview APK (`xyz.amasuda.ws.preview`) that PR CI builds; merging to main creates a GitHub Release
+- Release train: open PRs against `preview-release` (never `main`) and turn on auto-merge with a merge commit: `gh pr create --base preview-release` then `gh pr merge --auto --merge`. Each merge publishes ws preview (`xyz.amasuda.ws.preview`) as a pre-release
+- Never push to, approve or merge into `main`. The bot's standing PR "Release: preview-release → main" is merged only by the owner; when asked, write its summary between the `<!-- summary:start -->` / `<!-- summary:end -->` markers and leave the rest (it is regenerated)
+- Fill in the PR template's "Device check" so it ends up in the release PR
+- If a "Sync main into preview-release" PR is left open, merge it with `gh pr merge <N> --merge`
