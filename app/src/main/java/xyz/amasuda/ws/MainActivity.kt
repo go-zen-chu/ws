@@ -24,6 +24,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -37,6 +38,7 @@ import android.text.Spanned
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
 import android.util.Patterns
 import android.util.TypedValue
@@ -732,10 +734,11 @@ class MainActivity : Activity() {
             gravity = if (iconOnly) Gravity.CENTER else Gravity.CENTER_VERTICAL
             minimumHeight = dp(36)
             setPadding(dp(if (iconOnly) 0 else 8), dp(6), dp(if (showClose) 4 else 8), dp(6))
-            background = GradientDrawable().apply {
+            val base = GradientDrawable().apply {
                 cornerRadius = dp(4).toFloat()
                 setColor(if (selected) Palette.SELECTED else Palette.PANEL)
             }
+            background = groups.firstOrNull { it.id == tab.group }?.color?.let { groupAccent(base, it) } ?: base
             alpha = if (tab === dragTab) DRAGGED_TAB_ALPHA else 1f
             contentDescription = tab.label(home)
             tooltipText = tab.details(home)
@@ -872,7 +875,13 @@ class MainActivity : Activity() {
             minimumHeight = dp(32)
             setPadding(dp(if (iconOnly) 0 else 8), 0, dp(if (iconOnly) 0 else 8), 0)
             addView(TextView(context).apply {
-                text = if (iconOnly) "$arrow${group.name.take(1)}" else "$arrow  ${group.name}"
+                text = arrow
+                textSize = 12f
+                setTextColor(Palette.TEXT)
+            })
+            group.color?.let { addView(groupColorDot(it), LinearLayout.LayoutParams(dp(GROUP_DOT_DP), dp(GROUP_DOT_DP)).apply { marginStart = dp(if (iconOnly) 2 else 6); marginEnd = dp(if (iconOnly) 2 else 6) }) }
+            addView(TextView(context).apply {
+                text = if (iconOnly) group.name.take(1) else group.name
                 textSize = 12f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Palette.TEXT)
@@ -890,6 +899,23 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) }
         }
     }
+
+    /** The mark of a group's color on its header. */
+    private fun groupColorDot(color: GroupColor): View = View(this).apply {
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(color.argb)
+        }
+    }
+
+    /** A tab's [base] background with a thin bar of its group's color along the start edge. */
+    private fun groupAccent(base: Drawable, color: GroupColor): Drawable =
+        LayerDrawable(arrayOf(base, GradientDrawable().apply { setColor(color.argb) })).apply {
+            setLayerGravity(1, Gravity.START or Gravity.FILL_VERTICAL)
+            setLayerWidth(1, dp(GROUP_ACCENT_DP))
+            setLayerInsetTop(1, dp(4))
+            setLayerInsetBottom(1, dp(4))
+        }
 
     /** The number of tabs in a group, in a circle (a pill once it has more digits) at the header's right end. */
     private fun groupCountBadge(count: Int): View = TextView(this).apply {
@@ -1067,7 +1093,7 @@ class MainActivity : Activity() {
         val newGroupId = TabGroup.newId()
         val placed = TabGroups.drop(tabs.map { it.slot() }, tabs.indexOf(tab), target, newGroupId) ?: return
         applyPlacement(placed)
-        if (placed.any { it.group == newGroupId }) groups = groups + TabGroup(newGroupId, newGroupName())
+        if (placed.any { it.group == newGroupId }) groups = groups + TabGroup(newGroupId, newGroupName(), color = GroupColors.next(groups.map { it.color }))
     }
 
     private fun finishTabDrag(tab: BrowserTab) {
@@ -1112,6 +1138,19 @@ class MainActivity : Activity() {
         popup.menu.add(getString(R.string.rename_group)).setOnMenuItemClickListener { renameGroupDialog(groupId); true }
         popup.menu.add(getString(if (group.collapsed) R.string.expand_group else R.string.collapse_group))
             .setOnMenuItemClickListener { setGroupCollapsed(groupId, !group.collapsed); true }
+        popup.menu.addSubMenu(getString(R.string.group_color)).apply {
+            add(getString(R.string.group_color_auto)).setOnMenuItemClickListener {
+                setGroupColor(groupId, GroupColors.auto(groups, groupId))
+                true
+            }
+            GroupColor.entries.forEach { color ->
+                add(GROUP_ITEMS, Menu.NONE, Menu.NONE, colorSwatchLabel(color))
+                    .setCheckable(true)
+                    .setChecked(color == group.color)
+                    .setOnMenuItemClickListener { setGroupColor(groupId, color); true }
+            }
+            setGroupCheckable(GROUP_ITEMS, true, true)
+        }
         popup.menu.add(getString(R.string.ungroup)).setOnMenuItemClickListener {
             tabs.filter { it.group == groupId }.forEach { it.group = null }
             groups = TabGroups.prune(groups, tabs.map { it.slot() })
@@ -1136,7 +1175,7 @@ class MainActivity : Activity() {
 
     private fun moveToNewGroup(tab: BrowserTab) {
         applyPlacement(TabGroups.removeFromGroup(tabs.map { it.slot() }, tabs.indexOf(tab)))
-        val group = TabGroup(TabGroup.newId(), newGroupName())
+        val group = TabGroup(TabGroup.newId(), newGroupName(), color = GroupColors.next(groups.map { it.color }))
         tab.group = group.id
         groups = groups + group
         renderTabs()
@@ -1155,6 +1194,33 @@ class MainActivity : Activity() {
         groups = groups.map { if (it.id == groupId) it.copy(collapsed = collapsed) else it }
         renderTabs()
         persist()
+    }
+
+    private fun setGroupColor(groupId: String, color: GroupColor) {
+        groups = groups.map { if (it.id == groupId) it.copy(color = color) else it }
+        renderTabs()
+        persist()
+    }
+
+    /** A color's name after a swatch of it, for the group color menu. */
+    private fun colorSwatchLabel(color: GroupColor): CharSequence {
+        val name = getString(
+            when (color) {
+                GroupColor.BLUE -> R.string.color_blue
+                GroupColor.RED -> R.string.color_red
+                GroupColor.YELLOW -> R.string.color_yellow
+                GroupColor.GREEN -> R.string.color_green
+                GroupColor.PINK -> R.string.color_pink
+                GroupColor.PURPLE -> R.string.color_purple
+                GroupColor.CYAN -> R.string.color_cyan
+                GroupColor.ORANGE -> R.string.color_orange
+                GroupColor.GREY -> R.string.color_grey
+            },
+        )
+        return SpannableString("●  $name").apply {
+            setSpan(ForegroundColorSpan(color.argb), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(RelativeSizeSpan(1.4f), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
     }
 
     private fun renameGroupDialog(groupId: String) {
@@ -2308,7 +2374,7 @@ class MainActivity : Activity() {
         sessionName = session?.name
         sessionAutosave = session?.autosave ?: false
         tabDisplay = session?.tabDisplay ?: TabDisplay.DEFAULT
-        groups = session?.groups.orEmpty()
+        groups = GroupColors.fillMissing(session?.groups.orEmpty())
         session?.tabs?.forEach { tabs.add(it.toTab()) }
         activeIndex = session?.activeIndex ?: 0
         reorderTabs(TabOrder.pinnedFirst(tabs) { it.pinned })
@@ -2917,6 +2983,8 @@ class MainActivity : Activity() {
         const val GROUP_INDENT_DP = 12
         const val DROP_BOX_FILL_ALPHA = 0x33
         const val GROUP_BADGE_DP = 18
+        const val GROUP_DOT_DP = 8
+        const val GROUP_ACCENT_DP = 2
         const val GROUP_ITEMS = 1
         const val GROUP_ACTIONS = 2
     }

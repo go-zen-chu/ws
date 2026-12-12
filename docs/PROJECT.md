@@ -67,13 +67,14 @@ wide (DeX)                                    compact (phone)
 
 ### Tab groups
 
-- A **group** is a named, collapsible set of adjacent tabs, drawn as a header (▾ name, with the tab count in a circle at its right end that stays visible when a long name is cut short) with its tabs indented under it. Groups are saved per session (`groups`)
+- A **group** is a named, collapsible set of adjacent tabs, drawn as a header (▾, a dot of the group's color, the name, and the tab count in a circle at its right end that stays visible when a long name is cut short) with its tabs indented under it, each with a thin bar of the group's color at its start edge. Groups are saved per session (`groups`)
+- **Colors**: a new group gets the first color of a fixed palette (Chrome's dark-theme group colors: blue, red, yellow, green, pink, purple, cyan, orange, grey) that no other group has, and the least used one once all are taken (`GroupColors`). Groups saved without a color get one on load. The header's menu has Color: a swatch per color, or Auto to pick an automatic one again
 - **Drag and drop** decides grouping (`TabGroups.drop`). While dragging, the list shows the result before release (`TabGroups.effect`): a filled blue box around the tab or header it groups with, otherwise a blue line that is indented when the tab ends up in a group and full width when it does not. A label at the right end says what happens: Move / New group / Add to <group> / Remove from <group> (no label on the icon rail). Dropping onto a tab of its own group is just a move, so it shows a line:
   - onto the middle of a tab: joins its group, or makes a new group "Group N" with it
   - onto the lower half of a group's header: becomes the group's first tab
   - between two tabs of the same group: joins it; anywhere else (including the upper half of a header): leaves its group
 - The tabs of a group always stay together: a tab opened from a grouped tab (links, `target=_blank`, background tabs) joins its group, and any tab inserted inside a group joins it (`TabGroups.groupForInsert`). Removing a tab from the middle of a group moves it after the group
-- Tap a header to collapse / expand. A collapsed group still shows its active tab. Long-press or right-click a header for rename, collapse / expand, ungroup and close group
+- Tap a header to collapse / expand. A collapsed group still shows its active tab. Long-press or right-click a header for rename, collapse / expand, color, ungroup and close group
 - Groups without tabs are removed. Sessions saved with broken groups (unknown ids, split groups) are repaired on load (`TabGroups.normalize`)
 
 ### Back / forward history
@@ -233,7 +234,7 @@ wide (DeX)                                    compact (phone)
 | `MainActivity.kt` | The whole screen: tabs and WebViews, the vertical tab list / home, star and session menus, dialogs, running shortcuts, full screen, other apps |
 | `BrowserTab.kt` | One tab (URL, title, text size, pinned, group, lazily created WebView) |
 | `Tabs.kt` | `TabDisplay` (tab list look), `TabOrder` (pinned-tab rules), `TabSearch`, `Favicons` / `FaviconStore` (per-host favicon cache) |
-| `TabGroups.kt` | `TabGroup`, and `TabGroups`: the rows of the tab list, drop targets and where a dropped tab lands, keeping groups together |
+| `TabGroups.kt` | `TabGroup`, `GroupColor` and `GroupColors` (automatic colors), and `TabGroups`: the rows of the tab list, drop targets and where a dropped tab lands, keeping groups together |
 | `Star.kt` | `Star` and `StarStore`, the default stars, migration from the old `sites` |
 | `PageSnapshots.kt` | `PageSnapshots` (snapshot keys, age and size rules, pruning) and `PageSnapshotStore` (JPEGs in the cache directory, written off the main thread) |
 | `Session.kt` | `TabState` / `Session` (tabs, active tab, tab display) and `SessionStore` (the current session + named sessions), `TextZoom` (text size steps) |
@@ -258,7 +259,7 @@ wide (DeX)                                    compact (phone)
 | Key | Contents |
 | --- | --- |
 | `stars` | Array of `Star`. When absent, migrated from the old `sites` key (then removed), or the defaults |
-| `session.current` | The session restored at launch: `{"name", "active", "savedAt", "tabDisplay", "groups", "tabs"}`. Tabs are `{"url", "title", "textZoom", "pinned", "group"}` (`textZoom` is omitted at 100%, `pinned` when false, `group` when ungrouped; a missing `tabDisplay` means icon and title). Groups are `{"id", "name", "collapsed"}` (`groups` is omitted when empty, `collapsed` when false). `"autosave": true` marks a session ws named itself (omitted otherwise) |
+| `session.current` | The session restored at launch: `{"name", "active", "savedAt", "tabDisplay", "groups", "tabs"}`. Tabs are `{"url", "title", "textZoom", "pinned", "group"}` (`textZoom` is omitted at 100%, `pinned` when false, `group` when ungrouped; a missing `tabDisplay` means icon and title). Groups are `{"id", "name", "collapsed", "color"}` (`groups` is omitted when empty, `collapsed` when false; `color` is a palette key such as `"blue"`, and a missing or unknown one is replaced with an automatic color on load). `"autosave": true` marks a session ws named itself (omitted otherwise) |
 | `session.named` | Array of named sessions (newest first) |
 | `keymap` | Only the shortcuts changed from the defaults (`{"ACTION": ["keyCode:modifiers", …]}`), so new actions get their defaults |
 | `desktop_mode` / `fullscreen` | Display settings |
@@ -375,7 +376,6 @@ scripts/install.sh release      # install the latest GitHub Release as ws
 - [ ] Command palette (like Ctrl+Shift+P: search tabs, stars, sessions and operations together)
 - [ ] Middle-click a tab to close it
 - [ ] Drag a group's header to move the whole group
-- [ ] Group colors (like Chrome)
 - [ ] Hold the pointer still at the tab list's edge to keep scrolling while dragging (today it scrolls only while the pointer moves)
 - [ ] Open image links (avatars etc.) in a new tab from the long-press menu (only text links today)
 - [ ] Switching tabs on compact (swipe or a tab overview)
@@ -432,6 +432,7 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 - [x] Swipe a tab to the left to close it, over a red trash that lights up once releasing closes it
 - [x] Sidebar resizing shows feedback: a visible grip, a lit edge on hover, and while dragging a tinted, outlined sidebar with its width; double-tap resets the width
 - [x] Reopening ws after Android ended it shows a snapshot of the page at once while the page reloads
+- [x] Group colors (like Chrome): automatic, and changeable from the header's menu
 - [x] A group's tab count in a circle at the right end of its header
 - [x] The drag indicator says whether a drop moves the tab or groups it
 - [x] New tab and tab display removed from the menu ⋮ (the tab list has them)
@@ -508,4 +509,5 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-11-15 | Run user scripts natively: metadata, matching, storage and the GM_* runtime are our own code; scripts are injected with `evaluateJavascript` and privileged calls go through a per-tab `@JavascriptInterface` that checks a per-document token, the `@grant`s and `@connect` (asking once for other hosts) | Tampermonkey is not available for a WebView, and AndroidX WebKit (`addDocumentStartJavaScript`, per-frame injection) would be the first dependency. A WebView has no isolated world, so the checks keep a page from using more than what a script running on it was granted |
 | 2026-12-08 | While the sidebar's edge is dragged, tint and outline the whole sidebar and show its width beside the edge; a grip and hover highlight hint at the edge beforehand; double-tap resets | A 1dp line turning blue under a finger gave no sign that resizing had started, and a 3dp line with a faint tint was still too subtle on a device. Marking the whole sidebar shows what is being resized, the number shows how far, and "min" / "max" explains why it stopped. Double-click to reset follows VS Code's sashes |
 | 2026-12-08 | Show the mode display only while a hardware keyboard is attached (non-virtual alphabetic `InputDevice`s, followed live), as a pill with a colored dot that grows out of / folds into the corner; link hints report a HINT mode. A touch "dash panel" for keyboard-only actions was mocked up and dropped | Without a keyboard the modes and their key help mean nothing and only cover the page; a phone should show the soft keyboard only for typing, so touch users need no keyboard commands. Asking `InputManager` instead of `Configuration.keyboard` lets the listener drive the animation and ignores the virtual keyboard |
+| 2026-12-10 | Groups get a color automatically (the first one no other group has, then the least used) and can be recolored from the header's menu; the color shows as a dot on the header and a thin bar on the group's tabs. Auto re-picks a color rather than being a stored mode | Neighboring groups should differ at a glance without any setup. Marks instead of colored backgrounds keep the light text readable on every color. A stored "auto" mode would need re-coloring rules on every change, while re-picking once gives the same result with no extra state |
 | 2026-12-10 | Close a tab by swiping it left over a red trash; it closes only once the trash is fully shown and the swipe is released, and pinned tabs are not swiped | Swipe to dismiss is the familiar mobile gesture and spares hitting the small ×. Showing the trash first and closing on release gives a chance to back out; deciding by the first move's direction keeps vertical scrolling and long-press dragging as they were |

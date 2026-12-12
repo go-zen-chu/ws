@@ -3,17 +3,68 @@ package xyz.amasuda.ws
 import org.json.JSONObject
 import java.util.UUID
 
-/** A named, collapsible group of adjacent tabs in the vertical tab list; stored with the session. */
-data class TabGroup(val id: String, val name: String, val collapsed: Boolean = false) {
+/**
+ * A named, collapsible group of adjacent tabs in the vertical tab list; stored with the session.
+ * [color] is null only for groups saved before groups had colors, until [GroupColors.fillMissing] gives them one.
+ */
+data class TabGroup(val id: String, val name: String, val collapsed: Boolean = false, val color: GroupColor? = null) {
     fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).apply {
         if (collapsed) put("collapsed", true)
+        if (color != null) put("color", color.key)
     }
 
     companion object {
         fun newId(): String = UUID.randomUUID().toString()
 
-        fun fromJson(o: JSONObject) = TabGroup(o.getString("id"), o.optString("name"), o.optBoolean("collapsed"))
+        fun fromJson(o: JSONObject) = TabGroup(
+            o.getString("id"),
+            o.optString("name"),
+            o.optBoolean("collapsed"),
+            GroupColor.of(o.optString("color")),
+        )
     }
+}
+
+/**
+ * The colors a group can have, in the order they are handed out. They are Chrome's tab group colors for its
+ * dark theme: light enough to stand out on the dark sidebar, and used for marks, never behind text.
+ */
+enum class GroupColor(val key: String, val argb: Int) {
+    BLUE("blue", 0xFF8AB4F8.toInt()),
+    RED("red", 0xFFF28B82.toInt()),
+    YELLOW("yellow", 0xFFFDD663.toInt()),
+    GREEN("green", 0xFF81C995.toInt()),
+    PINK("pink", 0xFFFF8BCB.toInt()),
+    PURPLE("purple", 0xFFD7AEFB.toInt()),
+    CYAN("cyan", 0xFF78D9EC.toInt()),
+    ORANGE("orange", 0xFFFCAD70.toInt()),
+    GREY("grey", 0xFFDADCE0.toInt()),
+    ;
+
+    companion object {
+        /** The color stored as [key], or null for a missing or unknown one. */
+        fun of(key: String?): GroupColor? = entries.firstOrNull { it.key == key }
+    }
+}
+
+/** Automatic group colors: each group gets a color no other group has, so groups next to each other differ. */
+object GroupColors {
+    /** The color for a new group: the first one no group in [used] has, or once all are taken the least used one. */
+    fun next(used: List<GroupColor?>): GroupColor {
+        val counts = used.filterNotNull().groupingBy { it }.eachCount()
+        return GroupColor.entries.minBy { counts[it] ?: 0 }
+    }
+
+    /** Gives every group without a color the next automatic one, keeping the colors groups already have. */
+    fun fillMissing(groups: List<TabGroup>): List<TabGroup> {
+        val used = groups.mapNotNull { it.color }.toMutableList()
+        return groups.map { group ->
+            if (group.color != null) group else group.copy(color = next(used).also { used += it })
+        }
+    }
+
+    /** The automatic color for the group [id], as if it were new among the other [groups]. */
+    fun auto(groups: List<TabGroup>, id: String): GroupColor = next(groups.filter { it.id != id }.map { it.color })
 }
 
 /** One tab's place in the list: whether it is pinned and which group it belongs to. */
