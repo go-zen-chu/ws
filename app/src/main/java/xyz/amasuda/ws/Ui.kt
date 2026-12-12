@@ -49,3 +49,19 @@ object SidebarWidth {
         return widthDp.coerceIn(MIN_DP, max)
     }
 }
+
+/** How the mode display at the bottom right shows an [InputMode]: its name, how to switch, and its colors. */
+data class ModeStyle(val name: Int, val help: Int, val dot: Int, val border: Int, val label: Int) {
+    companion object {
+        /** The link hints' own yellow, so the display matches the labels on the page. */
+        const val HINT_YELLOW = 0xFFFFD76E.toInt()
+        const val HINT_BORDER = 0xFFC38A22.toInt()
+        const val INSERT_BLUE = 0xFF3794FF.toInt()
+
+        fun of(mode: InputMode): ModeStyle = when (mode) {
+            InputMode.VISUAL -> ModeStyle(R.string.mode_visual, R.string.mode_visual_help, Palette.MUTED, Palette.INPUT, Palette.TEXT)
+            InputMode.INSERT -> ModeStyle(R.string.mode_insert, R.string.mode_insert_help, INSERT_BLUE, Palette.ACCENT, Palette.TEXT)
+            InputMode.HINT -> ModeStyle(R.string.mode_hint, R.string.mode_hint_help, HINT_YELLOW, HINT_BORDER, HINT_YELLOW)
+        }
+    }
+}

@@ -107,6 +107,8 @@
     <string name="mode_visual_help">f リンクヒント · F 背景タブで開く · i 挿入モード</string>
     <string name="mode_insert">INSERT</string>
     <string name="mode_insert_help">Esc でビジュアルモードへ</string>
+    <string name="mode_hint">HINT</string>
+    <string name="mode_hint_help">ラベルを入力 · Esc で取り消し</string>
     <string name="action_link_hints">キーボードでリンクをクリック（ページ上で F）</string>
     <string name="action_link_hints_new_tab">リンクをバックグラウンドのタブで開く（ページ上で Shift+F）</string>
     <string name="action_toggle_pin">タブの固定 / 解除</string>

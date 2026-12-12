@@ -135,11 +135,15 @@ wide (DeX)                                    compact (phone)
 
 ### Input modes
 
-- A page is in one of two modes, shown semi-transparently at the bottom right of the page with how to switch (hidden on home):
+- A page is in one of three modes:
   - **VISUAL**: keys are ws's commands: `f` link hints, `F` link in a background tab, `i` insert mode
   - **INSERT**: keys go to the page for typing. On while a text field (or an iframe) has the focus, or after `i`; Esc goes back to visual (Esc the page did not use itself also leaves the text field, like Vimium)
+  - **HINT**: link hint labels are shown; typing a label picks it, Esc cancels
+- **Mode display**: only while a hardware keyboard is attached (the modes only matter for keys; on a phone with the soft keyboard nothing is shown), a 26dp pill at the bottom right of the page shows a colored dot, the mode and how to switch: VISUAL grey, INSERT blue, HINT in the hint labels' yellow. Hidden on home and not clickable
+- Plugging a keyboard in grows the pill out of the bottom-right corner, and unplugging folds it back (250ms)
+- A keyboard counts when Android lists a non-virtual input device with an alphabetic keyboard (`InputManager`, followed live with `InputDeviceListener`; also checked again on configuration changes). The always-present virtual keyboard and volume / power / pen buttons do not count
 - `i` in visual mode is for sites with their own single-key shortcuts: it lets every key through until Esc
-- The page script decides the mode and reports it through `wsHints.mode()`; `BrowserTab.inputMode` keeps it per tab (not saved; a new page starts visual)
+- The page script decides the mode (HINT while its labels are up) and reports it through `wsHints.mode()`; `BrowserTab.inputMode` keeps it per tab (not saved; a new page starts visual)
 
 ### Link hints
 
@@ -237,7 +241,8 @@ wide (DeX)                                    compact (phone)
 | `Shortcuts.kt` | `KeyBinding` / `ShortcutAction` / `Keymap` and `KeymapStore` |
 | `TabSwipe.kt` | `TabSwipe`: decides when a drag on a tab row swipes it left and when releasing closes the tab |
 | `PullToRefresh.kt` | `PullToRefresh` (injected script that says whether a touch may pull) and `PullGesture` (decides when a pull reloads) |
-| `LinkHints.kt` | `InputMode` (visual / insert) and `LinkHints`: the injected script for F / Shift+F link hints and the modes, and the label generator it calls through `wsHints` |
+| `HardwareKeyboard.kt` | `HardwareKeyboard` (is a hardware keyboard attached, from the input devices) and `KeyboardWatcher` (follows keyboards being plugged in and out) |
+| `LinkHints.kt` | `InputMode` (visual / insert / hint) and `LinkHints`: the injected script for F / Shift+F link hints and the modes, and the label generator it calls through `wsHints` |
 | `SettingsBackup.kt` | `SettingsBackup`: the exported settings file (shortcuts and stars) and its validation |
 | `History.kt` | `History`: the back / forward lists shown on long-pressing ← / → |
 | `ZoomGestures.kt` | `PinchSteps` (pinch → text size steps) and `WheelZoom` (Ctrl + wheel → steps) |
@@ -359,7 +364,8 @@ scripts/install.sh release      # install the latest GitHub Release as ws
 - [ ] Does a DeX touchpad pinch arrive as a two-finger touch or as Ctrl + wheel, and does either change the text size? Is one step per 25% comfortable?
 - [ ] Pull to refresh: does it reload on GitHub, and never while scrolling back up in github.dev's editor or file tree, or inner lists?
 - [ ] Link hints: do F / Shift+F work on GitHub and github.dev without stealing typing in the editor, search boxes and comment fields? Are labels placed well and not hidden behind sticky headers?
-- [ ] Input modes: does the indicator follow focus changes (address bar, github.dev editor, iframes) and stay out of the way on a phone? Does taking `i` clash with GitHub's `g i`?
+- [ ] Input modes: does the indicator follow focus changes (address bar, github.dev editor, iframes)? Does taking `i` clash with GitHub's `g i`?
+- [ ] Mode display: does it appear / disappear with the animation when a Bluetooth keyboard connects / disconnects, on the phone, on DeX (including the DeX keyboard cover or a PC keyboard with DeX for PC) and on a Quest? Does any keyboard-less setup still show it (a device that lists a built-in or receiver as an alphabetic keyboard)?
 - [ ] Settings export / import: does the file picker save to and open from Downloads / Drive?
 - [ ] User scripts: does installing from Greasy Fork and from raw GitHub links work? Do popular scripts (e.g. ones using `GM_xmlhttpRequest`, `@require` jQuery, menu commands) behave as in Tampermonkey? Is `document-start` early enough for the scripts that use it?
 - [ ] Does the UI switch between English and Japanese with the device language, and does any text overflow in either language?
@@ -422,6 +428,7 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 
 ### Done
 
+- [x] The mode display (VISUAL / INSERT / HINT) shows only while a hardware keyboard is attached, with an animation when it is plugged in or out
 - [x] Swipe a tab to the left to close it, over a red trash that lights up once releasing closes it
 - [x] Sidebar resizing shows feedback: a visible grip, a lit edge on hover, and while dragging a tinted, outlined sidebar with its width; double-tap resets the width
 - [x] Reopening ws after Android ended it shows a snapshot of the page at once while the page reloads
@@ -501,5 +508,6 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-11-30 | While dragging a tab, a label (Move / New group / Add to / Remove from) and the line's indent show what the drop does to its group; a box only when it really groups | Inside a group a box and a line looked alike, and nothing showed whether a line at a group's edge kept the tab in the group. Text is unambiguous, and the indent matches how grouped tabs are drawn |
 | 2026-11-15 | Run user scripts natively: metadata, matching, storage and the GM_* runtime are our own code; scripts are injected with `evaluateJavascript` and privileged calls go through a per-tab `@JavascriptInterface` that checks a per-document token, the `@grant`s and `@connect` (asking once for other hosts) | Tampermonkey is not available for a WebView, and AndroidX WebKit (`addDocumentStartJavaScript`, per-frame injection) would be the first dependency. A WebView has no isolated world, so the checks keep a page from using more than what a script running on it was granted |
 | 2026-12-08 | While the sidebar's edge is dragged, tint and outline the whole sidebar and show its width beside the edge; a grip and hover highlight hint at the edge beforehand; double-tap resets | A 1dp line turning blue under a finger gave no sign that resizing had started, and a 3dp line with a faint tint was still too subtle on a device. Marking the whole sidebar shows what is being resized, the number shows how far, and "min" / "max" explains why it stopped. Double-click to reset follows VS Code's sashes |
+| 2026-12-08 | Show the mode display only while a hardware keyboard is attached (non-virtual alphabetic `InputDevice`s, followed live), as a pill with a colored dot that grows out of / folds into the corner; link hints report a HINT mode. A touch "dash panel" for keyboard-only actions was mocked up and dropped | Without a keyboard the modes and their key help mean nothing and only cover the page; a phone should show the soft keyboard only for typing, so touch users need no keyboard commands. Asking `InputManager` instead of `Configuration.keyboard` lets the listener drive the animation and ignores the virtual keyboard |
 | 2026-12-10 | Groups get a color automatically (the first one no other group has, then the least used) and can be recolored from the header's menu; the color shows as a dot on the header and a thin bar on the group's tabs. Auto re-picks a color rather than being a stored mode | Neighboring groups should differ at a glance without any setup. Marks instead of colored backgrounds keep the light text readable on every color. A stored "auto" mode would need re-coloring rules on every change, while re-picking once gives the same result with no extra state |
 | 2026-12-10 | Close a tab by swiping it left over a red trash; it closes only once the trash is fully shown and the swipe is released, and pinned tabs are not swiped | Swipe to dismiss is the familiar mobile gesture and spares hitting the small ×. Showing the trash first and closing on release gives a chance to back out; deciding by the first move's direction keeps vertical scrolling and long-press dragging as they were |

@@ -1,12 +1,14 @@
 package xyz.amasuda.ws
 
 /**
- * Whether keys on a page are ws's commands ([VISUAL]: F for link hints, I for insert mode) or go to the page
- * for typing ([INSERT]: a text field has the focus, or I was pressed; Esc goes back).
+ * Whether keys on a page are ws's commands ([VISUAL]: F for link hints, I for insert mode), go to the page
+ * for typing ([INSERT]: a text field has the focus, or I was pressed; Esc goes back), or pick a link hint
+ * ([HINT]: labels are shown; Esc cancels).
  */
 enum class InputMode {
     VISUAL,
-    INSERT;
+    INSERT,
+    HINT;
 
     companion object {
         /** The mode the page script reports; anything unknown counts as visual. */
@@ -76,7 +78,7 @@ object LinkHints {
           if(on)h.node.innerHTML='<b>'+typed+'</b>'+h.label.slice(typed.length);});}
         function hide(){if(!host)return;host.remove();host=null;hints=[];typed='';
           removeEventListener('scroll',hide,true);removeEventListener('resize',hide,true);
-          removeEventListener('mousedown',hide,true);removeEventListener('touchstart',hide,true);}
+          removeEventListener('mousedown',hide,true);removeEventListener('touchstart',hide,true);report();}
         function show(inNewTab){hide();var targets=[];
           all(document,[]).forEach(function(el){if(insideControl(el))return;var p=spot(el);if(p)targets.push({el:el,p:p});});
           var labels=JSON.parse(window.$INTERFACE.labels(targets.length));if(!labels.length)return;
@@ -91,7 +93,7 @@ object LinkHints {
             hints.push({label:label,el:targets[i].el,node:s});});
           document.documentElement.appendChild(host);
           addEventListener('scroll',hide,{capture:true,passive:true});addEventListener('resize',hide,true);
-          addEventListener('mousedown',hide,true);addEventListener('touchstart',hide,{capture:true,passive:true});}
+          addEventListener('mousedown',hide,true);addEventListener('touchstart',hide,{capture:true,passive:true});report();}
         function activate(el){var tab=newTab;hide();var a=el.closest('a[href]');
           if(tab&&a&&/^https?:/i.test(a.href)){window.$INTERFACE.openInNewTab(a.href);return;}
           el.focus({preventScroll:true});if(!editable(el))el.click();}
@@ -100,7 +102,7 @@ object LinkHints {
           var hit=hints.filter(function(h){return h.label===typed;})[0];if(hit)activate(hit.el);else render();}
         function typing(){var a=deepActive();
           return insert||editable(a)||!!(a&&(a.tagName==='IFRAME'||a.tagName==='FRAME'));}
-        function report(){var m=typing()?'insert':'visual';if(m!==mode){mode=m;window.$INTERFACE.mode(m);}}
+        function report(){var m=host?'hint':typing()?'insert':'visual';if(m!==mode){mode=m;window.$INTERFACE.mode(m);}}
         function later(){setTimeout(report,0);}
         function onKey(e){if(e.isComposing)return;
           if(host){if(e.key==='Escape')hide();

@@ -48,6 +48,7 @@ class LinkHintsTest {
     fun ifThePageReportsAModeItShouldBeParsedAndAnythingElseShouldCountAsVisual() {
         assertEquals(InputMode.INSERT, InputMode.of("insert"))
         assertEquals(InputMode.VISUAL, InputMode.of("visual"))
+        assertEquals(InputMode.HINT, InputMode.of("hint"))
         assertEquals(InputMode.VISUAL, InputMode.of("hacked"))
         assertEquals(InputMode.VISUAL, InputMode.of(null))
     }
