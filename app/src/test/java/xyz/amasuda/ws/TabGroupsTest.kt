@@ -21,7 +21,7 @@ class TabGroupsTest {
 
     @Test
     fun rowsShowAHeaderBeforeEachGroup() {
-        val rows = TabGroups.rows(slots, groups, activeIndex = 0)
+        val rows = TabGroups.rows(slots, groups)
         assertEquals(
             listOf(
                 TabRow.Tab(0, null),
@@ -34,13 +34,21 @@ class TabGroupsTest {
     }
 
     @Test
-    fun collapsedGroupsHideTheirTabsExceptTheActiveOne() {
-        val collapsed = listOf(TabGroup("a", "A", collapsed = true), TabGroup("b", "B", collapsed = true))
-        val rows = TabGroups.rows(slots, collapsed, activeIndex = 5)
+    fun ifAGroupIsCollapsedItShouldShowOnlyItsHeader() {
+        val collapsed = listOf(TabGroup("a", "A"), TabGroup("b", "B", collapsed = true))
+        val rows = TabGroups.rows(slots, collapsed)
         assertEquals(
-            listOf(TabRow.Tab(0, null), TabRow.Header("a", 1, 2), TabRow.Tab(3, null), TabRow.Header("b", 4, 2), TabRow.Tab(5, "b")),
+            listOf(TabRow.Tab(0, null), TabRow.Header("a", 1, 2), TabRow.Tab(1, "a"), TabRow.Tab(2, "a"), TabRow.Tab(3, null), TabRow.Header("b", 4, 2)),
             rows,
         )
+    }
+
+    @Test
+    fun ifTheShownTabIsInACollapsedGroupItsHeaderShouldStandInForItsRow() {
+        val rows = TabGroups.rows(slots, listOf(TabGroup("a", "A"), TabGroup("b", "B", collapsed = true)))
+        assertEquals(2, TabGroups.rowShowing(rows, 1))
+        assertEquals(5, TabGroups.rowShowing(rows, 5))
+        assertEquals(-1, TabGroups.rowShowing(rows, 9))
     }
 
     @Test

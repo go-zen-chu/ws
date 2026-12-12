@@ -12,6 +12,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
@@ -24,6 +25,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.LayerDrawable
 import android.net.Uri
 import android.os.Build
@@ -123,9 +125,9 @@ class MainActivity : Activity() {
     /** What each child of [tabList] shows: a group header or a tab. */
     private var renderedRows = listOf<TabRow>()
 
-    /** The tab being moved by a long-press drag, and whether it has moved yet. */
+    /** The tab, or the id of the group, being moved by a long-press drag. */
     private var dragTab: BrowserTab? = null
-    private var dragMoved = false
+    private var dragGroup: String? = null
 
     /** Name of the session being worked on; null until the tabs are saved as a session. */
     private var sessionName: String? = null
@@ -428,7 +430,7 @@ class MainActivity : Activity() {
                     marginEnd = dp(8)
                 })
             })
-            setOnDragListener(TabDragListener())
+            setOnDragListener(TabDragListener(HoldDrag(ViewConfiguration.get(context).scaledTouchSlop.toFloat())))
         }
 
         address = EditText(this).apply {
@@ -440,10 +442,13 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO
             setSelectAllOnFocus(true)
-            background = GradientDrawable().apply {
+            // A full-height touch target, with the pill drawn smaller inside it.
+            minHeight = dp(TOUCH_TARGET_DP)
+            val pill = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
                 setColor(Palette.INPUT)
             }
+            background = InsetDrawable(pill, 0, dp(ADDRESS_INSET_DP), 0, dp(ADDRESS_INSET_DP))
             setPadding(dp(14), dp(6), dp(14), dp(6))
             setOnEditorActionListener { _, actionId, event ->
                 val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
@@ -471,7 +476,7 @@ class MainActivity : Activity() {
             )
             addView(iconButton("⟳", getString(R.string.reload), ShortcutAction.RELOAD) { reload() })
             addView(address, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            addView(iconButton("★", getString(R.string.section_stars), ShortcutAction.SHOW_STARS) { showStarMenu(it) }.also { starButton = it })
+            addView(iconButton("★", getString(R.string.stars_menu), ShortcutAction.SHOW_STARS) { showStarMenu(it) }.also { starButton = it })
             addView(
                 iconButton("⛶", getString(R.string.fullscreen), ShortcutAction.TOGGLE_FULLSCREEN) { setFullscreen(!fullscreen) }
                     .also { wideOnly += it },
@@ -512,6 +517,7 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
         sidebar = FrameLayout(this).apply {
+            id = R.id.sidebar
             setBackgroundColor(Palette.PANEL)
             elevation = dp(8).toFloat()
             addView(LinearLayout(context).apply {
@@ -527,8 +533,10 @@ class MainActivity : Activity() {
         showSidebarResize(SidebarResizeLook.IDLE)
         // Compact only: dims the page behind the drawer; tapping it closes the drawer.
         scrim = View(this).apply {
+            id = R.id.scrim
             setBackgroundColor(0x80000000.toInt())
             visibility = View.GONE
+            contentDescription = getString(R.string.hide_sidebar)
             setOnClickListener { setSidebarVisible(false) }
         }
 
@@ -639,8 +647,8 @@ class MainActivity : Activity() {
         typeface = Typeface.MONOSPACE
         setTextColor(Palette.TEXT)
         gravity = Gravity.CENTER
-        minWidth = dp(40)
-        minHeight = dp(40)
+        minWidth = dp(TOUCH_TARGET_DP)
+        minHeight = dp(TOUCH_TARGET_DP)
         setPadding(dp(8), 0, dp(8), 0)
         val update = {
             val text = withShortcut(hint, action)
@@ -676,10 +684,11 @@ class MainActivity : Activity() {
 
     private fun sectionLabel(text: String) = TextView(this).apply {
         this.text = text
-        textSize = 11f
+        textSize = 12f
         letterSpacing = 0.08f
         setTextColor(Palette.MUTED)
         setPadding(dp(10), dp(16), dp(10), dp(4))
+        isAccessibilityHeading = true
     }
 
     private fun listRow(
@@ -690,6 +699,8 @@ class MainActivity : Activity() {
         highlighted: Boolean = false,
     ): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = dp(TOUCH_TARGET_DP)
         setPadding(dp(10), dp(7), dp(10), dp(7))
         background = if (highlighted) ColorDrawable(Palette.SELECTED) else rippleBackground()
         addView(TextView(context).apply {
@@ -718,7 +729,7 @@ class MainActivity : Activity() {
 
     private fun renderTabs() {
         tabList.removeAllViews()
-        renderedRows = TabGroups.rows(tabs.map { it.slot() }, groups, activeIndex)
+        renderedRows = TabGroups.rows(tabs.map { it.slot() }, groups)
         renderedRows.forEach { row ->
             when (row) {
                 is TabRow.Header -> groups.firstOrNull { it.id == row.group }?.let { tabList.addView(groupHeader(it, row)) }
@@ -726,9 +737,9 @@ class MainActivity : Activity() {
                 is TabRow.Tab -> tabList.addView(swipeToClose(tabRow(tabs[row.index], row.index), tabs[row.index]))
             }
         }
-        // While a tab is dragged the list follows the finger instead of the active tab.
-        if (dragTab != null) return
-        tabScroll.post { rowOf(activeIndex)?.let { scrollTabIntoView(it) } }
+        // While a tab or group is dragged the list follows the finger instead of the active tab.
+        if (dragTab != null || dragGroup != null) return
+        tabScroll.post { tabList.getChildAt(TabGroups.rowShowing(renderedRows, activeIndex))?.let { scrollTabIntoView(it) } }
     }
 
     private fun rowOf(index: Int): View? =
@@ -745,8 +756,8 @@ class MainActivity : Activity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = if (iconOnly) Gravity.CENTER else Gravity.CENTER_VERTICAL
-            minimumHeight = dp(36)
-            setPadding(dp(if (iconOnly) 0 else 8), dp(6), dp(if (showClose) 4 else 8), dp(6))
+            minimumHeight = dp(TOUCH_TARGET_DP)
+            setPadding(dp(if (iconOnly) 0 else 8), 0, dp(if (showClose) 0 else 8), 0)
             val base = GradientDrawable().apply {
                 cornerRadius = dp(4).toFloat()
                 setColor(if (selected) Palette.SELECTED else Palette.PANEL)
@@ -772,7 +783,9 @@ class MainActivity : Activity() {
                     textSize = 15f
                     gravity = Gravity.CENTER
                     setTextColor(Palette.MUTED)
-                    minWidth = dp(28)
+                    minWidth = dp(TOUCH_TARGET_DP)
+                    minHeight = dp(TOUCH_TARGET_DP)
+                    contentDescription = getString(R.string.close_tab_named, tab.label(home))
                     tooltipText = withShortcut(getString(R.string.close), ShortcutAction.CLOSE_TAB)
                     setOnClickListener { closeTab(tabs.indexOf(tab)) }
                 })
@@ -878,20 +891,24 @@ class MainActivity : Activity() {
         }
     }
 
-    /** A group's header: tap to fold or unfold it, long-press or right-click for the group menu. */
+    /**
+     * A group's header: tap to fold or unfold it, long-press and drag to move the group, long-press and release
+     * (or right-click) for the group menu.
+     */
     private fun groupHeader(group: TabGroup, row: TabRow.Header): View {
-        val arrow = if (group.collapsed) "▸" else "▾"
         val iconOnly = tabDisplay == TabDisplay.ICON
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = if (iconOnly) Gravity.CENTER else Gravity.CENTER_VERTICAL
-            minimumHeight = dp(32)
-            setPadding(dp(if (iconOnly) 0 else 8), 0, dp(if (iconOnly) 0 else 8), 0)
-            addView(TextView(context).apply {
-                text = arrow
-                textSize = 12f
-                setTextColor(Palette.TEXT)
-            })
+            // The whole header toggles the group, so its height is the chevron's touch target.
+            minimumHeight = dp(GROUP_HEADER_MIN_DP)
+            setPadding(dp(if (iconOnly) 0 else 4), 0, dp(if (iconOnly) 0 else 8), 0)
+            val chevron = dp(if (iconOnly) GROUP_CHEVRON_RAIL_DP else GROUP_CHEVRON_DP)
+            addView(ImageView(context).apply {
+                setImageResource(R.drawable.ic_chevron)
+                imageTintList = ColorStateList.valueOf(Palette.TEXT)
+                rotation = if (group.collapsed) -90f else 0f
+            }, LinearLayout.LayoutParams(chevron, chevron))
             group.color?.let { addView(groupColorDot(it), LinearLayout.LayoutParams(dp(GROUP_DOT_DP), dp(GROUP_DOT_DP)).apply { marginStart = dp(if (iconOnly) 2 else 6); marginEnd = dp(if (iconOnly) 2 else 6) }) }
             addView(TextView(context).apply {
                 text = if (iconOnly) group.name.take(1) else group.name
@@ -905,9 +922,19 @@ class MainActivity : Activity() {
             if (!iconOnly) addView(groupCountBadge(row.size), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(6) })
             contentDescription = "${group.name} · ${tabCount(row.size)}"
             tooltipText = "${group.name} · ${tabCount(row.size)}"
-            background = rippleBackground()
+            // A collapsed group hides the shown tab's row, so its header stands in for it.
+            val holdsShownTab = group.collapsed && activeIndex in row.firstIndex until row.firstIndex + row.size
+            background = if (holdsShownTab) {
+                GradientDrawable().apply {
+                    cornerRadius = dp(4).toFloat()
+                    setColor(Palette.SELECTED)
+                }
+            } else {
+                rippleBackground()
+            }
             setOnClickListener { setGroupCollapsed(group.id, !group.collapsed) }
-            setOnLongClickListener { groupMenu(it, group.id); true }
+            alpha = if (group.id == dragGroup) DRAGGED_TAB_ALPHA else 1f
+            setOnLongClickListener { startGroupDrag(it, group.id) }
             setOnContextClickListener { groupMenu(it, group.id); true }
             layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) }
         }
@@ -961,34 +988,39 @@ class MainActivity : Activity() {
         tabHeader.orientation = if (iconOnly) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
         tabHeaderLabel.visibility = if (iconOnly) View.GONE else View.VISIBLE
         sidebarHandle.visibility = if (iconOnly) View.GONE else View.VISIBLE
+        // The rail is exactly one touch target wide, so its rows take the full width.
+        tabList.setPadding(dp(if (iconOnly) 0 else 4), 0, dp(if (iconOnly) 0 else 4), dp(12))
     }
 
     /** The tab's favicon, or a letter badge until the page has sent one. */
     private fun tabIcon(tab: BrowserTab): View {
         val icon = faviconStore.load(tab.url)
-        val view = if (icon != null) {
-            ImageView(this).apply { setImageBitmap(icon) }
-        } else {
-            TextView(this).apply {
-                text = if (tab.url.isBlank()) "⌂" else Favicons.fallbackLetter(tab.url, tab.title)
-                textSize = 10f
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                setTextColor(Palette.TEXT)
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(3).toFloat()
-                    setColor(Palette.INPUT)
-                }
+        if (icon != null) {
+            return ImageView(this).apply {
+                setImageBitmap(icon)
+                layoutParams = LinearLayout.LayoutParams(dp(TAB_ICON_DP), dp(TAB_ICON_DP))
             }
         }
-        view.layoutParams = LinearLayout.LayoutParams(dp(TAB_ICON_DP), dp(TAB_ICON_DP))
-        return view
+        // The letter may grow with the font scale, so the badge only has a minimum size.
+        return TextView(this).apply {
+            text = if (tab.url.isBlank()) "⌂" else Favicons.fallbackLetter(tab.url, tab.title)
+            textSize = 10f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Palette.TEXT)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(3).toFloat()
+                setColor(Palette.INPUT)
+            }
+            minWidth = dp(TAB_ICON_DP)
+            minHeight = dp(TAB_ICON_DP)
+            layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT)
+        }
     }
 
     /** Long-press picks a tab up to move it; releasing it without moving opens its menu instead. */
     private fun startTabDrag(view: View, tab: BrowserTab): Boolean {
         dragTab = tab
-        dragMoved = false
         view.alpha = DRAGGED_TAB_ALPHA
         if (!view.startDragAndDrop(ClipData.newPlainText("", ""), View.DragShadowBuilder(view), null, 0)) {
             dragTab = null
@@ -998,34 +1030,80 @@ class MainActivity : Activity() {
         return true
     }
 
-    /** Shows where the dragged tab would land, drops it there, and scrolls the list at its edges. */
-    private inner class TabDragListener : View.OnDragListener {
-        private var startY = 0f
+    /** Long-press picks a group up by its header to move it; releasing it without moving opens its menu instead. */
+    private fun startGroupDrag(header: View, groupId: String): Boolean {
+        dragGroup = groupId
+        header.alpha = DRAGGED_TAB_ALPHA
+        if (!header.startDragAndDrop(ClipData.newPlainText("", ""), View.DragShadowBuilder(header), null, 0)) {
+            dragGroup = null
+            header.alpha = 1f
+            groupMenu(header, groupId)
+        }
+        return true
+    }
 
+    /**
+     * Shows where the dragged tab or group would land, drops it there, and scrolls the list at its edges.
+     * [hold] tells a drag that moved from a long-press released in place, which opens the menu instead.
+     */
+    private inner class TabDragListener(private val hold: HoldDrag) : View.OnDragListener {
         override fun onDrag(v: View, event: DragEvent): Boolean {
-            val tab = dragTab ?: return false
+            val tab = dragTab
+            val group = dragGroup
+            if (tab == null && group == null) return false
             when (event.action) {
-                DragEvent.ACTION_DRAG_STARTED -> startY = event.y
+                DragEvent.ACTION_DRAG_STARTED -> hold.start(event.y)
                 DragEvent.ACTION_DRAG_LOCATION -> {
-                    if (abs(event.y - startY) > ViewConfiguration.get(this@MainActivity).scaledTouchSlop) dragMoved = true
+                    hold.move(event.y)
                     val edge = dp(TAB_DRAG_EDGE_DP)
                     when {
                         event.y < edge -> tabScroll.scrollBy(0, -dp(TAB_DRAG_SCROLL_DP))
                         event.y > tabScroll.height - edge -> tabScroll.scrollBy(0, dp(TAB_DRAG_SCROLL_DP))
                     }
-                    val target = dropTarget(event.y.toInt() + tabScroll.scrollY)
-                    val effect = target?.takeIf { dragMoved }?.let { TabGroups.effect(tabs.map { t -> t.slot() }, tabs.indexOf(tab), it) }
-                    showDropIndicator(target, effect)
+                    val y = event.y.toInt() + tabScroll.scrollY
+                    when {
+                        !hold.moved -> showDropIndicator(null, null)
+                        tab != null -> {
+                            val target = dropTarget(y)
+                            showDropIndicator(target, target?.let { TabGroups.effect(tabs.map { t -> t.slot() }, tabs.indexOf(tab), it) })
+                        }
+                        group != null -> showGroupDropIndicator(group, groupGap(y))
+                    }
                 }
                 DragEvent.ACTION_DRAG_EXITED -> {
-                    dragMoved = true
+                    hold.leave()
                     showDropIndicator(null, null)
                 }
-                DragEvent.ACTION_DROP -> if (dragMoved) dropTarget(event.y.toInt() + tabScroll.scrollY)?.let { dropTab(tab, it) }
-                DragEvent.ACTION_DRAG_ENDED -> finishTabDrag(tab)
+                DragEvent.ACTION_DROP -> if (hold.moved) {
+                    val y = event.y.toInt() + tabScroll.scrollY
+                    if (tab != null) dropTarget(y)?.let { dropTab(tab, it) }
+                    if (group != null) groupGap(y)?.let { dropGroup(group, it) }
+                }
+                DragEvent.ACTION_DRAG_ENDED -> {
+                    if (tab != null) finishTabDrag(tab, hold.moved)
+                    if (group != null) finishGroupDrag(group, hold.moved)
+                }
             }
             return true
         }
+    }
+
+    /** The gap a dragged group would be dropped into at [y] in the tab list's coordinates, or null until laid out. */
+    private fun groupGap(y: Int): Int? {
+        if (tabList.isLayoutRequested || tabList.childCount != renderedRows.size) return null
+        val spans = List(tabList.childCount) { tabList.getChildAt(it).let { c -> c.top until c.bottom } }
+        return TabGroups.gapAt(renderedRows, spans, y, tabs.size)
+    }
+
+    /** Draws a line where the dragged group lands, or nothing when dropping it at [gap] would not move it. */
+    private fun showGroupDropIndicator(groupId: String, gap: Int?) {
+        val slots = tabs.map { it.slot() }
+        if (gap == null || TabGroups.moveGroup(slots, groupId, gap) == null) {
+            showDropIndicator(null, null)
+            return
+        }
+        val landing = TabGroups.groupGap(slots, groupId, gap)
+        showDropIndicator(if (landing < tabs.size) TabDrop.Before(landing) else TabDrop.End, DropEffect.Move)
     }
 
     /** The drop target at [y] in the tab list's coordinates, or null until the redrawn list is laid out. */
@@ -1109,11 +1187,31 @@ class MainActivity : Activity() {
         if (placed.any { it.group == newGroupId }) groups = groups + TabGroup(newGroupId, newGroupName(), color = GroupColors.next(groups.map { it.color }))
     }
 
-    private fun finishTabDrag(tab: BrowserTab) {
+    /** Moves all the tabs of the dragged group to [gap], keeping their order. */
+    private fun dropGroup(groupId: String, gap: Int) {
+        TabGroups.moveGroup(tabs.map { it.slot() }, groupId, gap)?.let { applyPlacement(it) }
+    }
+
+    /** Ends a group drag: saves a move, or opens the group's menu when the header was released in place. */
+    private fun finishGroupDrag(groupId: String, moved: Boolean) {
+        dragGroup = null
+        showDropIndicator(null, null)
+        renderTabs()
+        if (moved) {
+            persist()
+        } else {
+            tabList.post {
+                val header = tabList.getChildAt(renderedRows.indexOfFirst { it is TabRow.Header && it.group == groupId })
+                header?.let { groupMenu(it, groupId) }
+            }
+        }
+    }
+
+    private fun finishTabDrag(tab: BrowserTab, moved: Boolean) {
         dragTab = null
         showDropIndicator(null, null)
         renderTabs()
-        if (dragMoved) {
+        if (moved) {
             persist()
         } else {
             tabList.post { rowOf(tabs.indexOf(tab))?.let { tabMenu(it, tab) } }
@@ -1483,7 +1581,8 @@ class MainActivity : Activity() {
         wv.destroy()
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
+    // The touch listener only watches: it consumes pinches (never clicks), so taps still reach the WebView's own click handling.
+    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     private fun attachWebView(tab: BrowserTab): WebView {
         val wv = WebView(this)
         wv.settings.apply {
@@ -1923,6 +2022,9 @@ class MainActivity : Activity() {
         val show = prefs.getBoolean(sidebarKey(), !compact)
         sidebar.visibility = if (show) View.VISIBLE else View.GONE
         scrim.visibility = if (show && compact) View.VISIBLE else View.GONE
+        // The drawer covers the page, so screen readers should not reach what is underneath it.
+        content.importantForAccessibility =
+            if (show && compact) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         applyTabHeader()
         applySidebarWidth(
             SidebarWidth.of(tabDisplay, prefs.getInt(KEY_SIDEBAR_WIDTH, SidebarWidth.DEFAULT_DP), resources.configuration.screenWidthDp, compact),
@@ -2912,6 +3014,7 @@ class MainActivity : Activity() {
         setText(value)
         setSingleLine()
         setSelectAllOnFocus(true)
+        minHeight = dp(TOUCH_TARGET_DP)
     }
 
     private fun form(vararg views: View) = LinearLayout(this).apply {
@@ -2974,6 +3077,10 @@ class MainActivity : Activity() {
         const val MODE_INDICATOR_ANIM_MS = 250L
         const val MODE_INDICATOR_FOLDED_SCALE = 0.2f
         const val TAB_ICON_DP = 16
+
+        /** The smallest size of anything tappable (Android's accessibility guideline). */
+        const val TOUCH_TARGET_DP = 48
+        const val ADDRESS_INSET_DP = 6
         const val DRAGGED_TAB_ALPHA = 0.4f
         const val TAB_SWIPE_RED = 0xFFC42B1C.toInt()
         const val TAB_SWIPE_IDLE_ALPHA = 0.55f
@@ -2991,6 +3098,9 @@ class MainActivity : Activity() {
         const val DROP_BOX_FILL_ALPHA = 0x33
         const val GROUP_BADGE_DP = 18
         const val GROUP_DOT_DP = 8
+        const val GROUP_HEADER_MIN_DP = TOUCH_TARGET_DP
+        const val GROUP_CHEVRON_DP = 20
+        const val GROUP_CHEVRON_RAIL_DP = 16
         const val GROUP_ACCENT_DP = 2
         const val GROUP_ITEMS = 1
         const val GROUP_ACTIONS = 2

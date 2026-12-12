@@ -1,0 +1,177 @@
+package xyz.amasuda.ws
+
+import android.app.Activity
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Rect
+import android.view.KeyEvent
+import android.view.View
+import com.google.android.apps.common.testing.accessibility.framework.AccessibilityCheckPreset
+import com.google.android.apps.common.testing.accessibility.framework.AccessibilityCheckResult.AccessibilityCheckResultType
+import com.google.android.apps.common.testing.accessibility.framework.AccessibilityHierarchyCheckResult
+import com.google.android.apps.common.testing.accessibility.framework.Parameters
+import com.google.android.apps.common.testing.accessibility.framework.uielement.AccessibilityHierarchyAndroid
+import com.google.android.apps.common.testing.accessibility.framework.utils.contrast.BitmapImage
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowLooper
+import java.util.Locale
+
+/**
+ * Runs Google's Accessibility Test Framework over MainActivity's screens on the JVM: touch target size,
+ * text and image contrast (on a real rendering of the window), missing and duplicate labels, and the rest of the
+ * latest preset. Each test fails with every problem found.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class AccessibilityTest {
+    @Test
+    @Config(qualifiers = WIDE)
+    fun ifTheWideWindowShowsHomeAndTabs_itShouldHaveNoAccessibilityErrors() {
+        seedSession(TabDisplay.ICON_AND_TITLE)
+        assertNoAccessibilityErrors(launch())
+    }
+
+    @Test
+    @Config(qualifiers = "ja-$WIDE")
+    fun ifTheDeviceIsJapanese_itShouldHaveNoAccessibilityErrors() {
+        seedSession(TabDisplay.ICON_AND_TITLE)
+        assertNoAccessibilityErrors(launch())
+    }
+
+    @Test
+    @Config(qualifiers = WIDE)
+    fun ifTabsShowTitlesOnly_itShouldHaveNoAccessibilityErrors() {
+        seedSession(TabDisplay.TITLE)
+        assertNoAccessibilityErrors(launch())
+    }
+
+    @Test
+    @Config(qualifiers = WIDE)
+    fun ifTabsShowAsAnIconRail_itShouldHaveNoAccessibilityErrors() {
+        seedSession(TabDisplay.ICON)
+        assertNoAccessibilityErrors(launch())
+    }
+
+    @Test
+    @Config(qualifiers = COMPACT)
+    fun ifThePhoneDrawerIsOpen_itShouldHaveNoAccessibilityErrors() {
+        seedSession(TabDisplay.ICON_AND_TITLE)
+        prefs().edit().putBoolean("sidebar_visible_compact", true).commit()
+        assertNoAccessibilityErrors(launch())
+    }
+
+    @Test
+    @Config(qualifiers = COMPACT)
+    fun ifThePhoneShowsHome_itShouldHaveNoAccessibilityErrors() {
+        assertNoAccessibilityErrors(launch())
+    }
+
+    @Test
+    @Config(qualifiers = WIDE)
+    fun ifTheTabSearchDialogIsOpen_itShouldHaveNoAccessibilityErrors() {
+        seedSession(TabDisplay.ICON_AND_TITLE)
+        val activity = launch()
+        val ctrlShiftA = KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 0, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
+        activity.dispatchKeyEvent(ctrlShiftA)
+        activity.dispatchKeyEvent(KeyEvent.changeAction(ctrlShiftA, KeyEvent.ACTION_UP))
+        ShadowLooper.idleMainLooper()
+        val dialog = ShadowDialog.getLatestDialog()
+        assertNotNull("The tab search dialog did not open", dialog)
+        assertNoAccessibilityErrors(dialog.window!!.decorView)
+    }
+
+    private fun prefs() = RuntimeEnvironment.getApplication().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    /** Opens Home next to a pinned tab and an expanded and a collapsed group, so every kind of tab row is drawn. */
+    private fun seedSession(display: TabDisplay) {
+        val groups = listOf(
+            TabGroup("g1", "Review", color = GroupColor.BLUE),
+            TabGroup("g2", "Docs", collapsed = true, color = GroupColor.GREEN),
+        )
+        val tabs = listOf(
+            TabState("https://github.com/notifications", "Notifications", pinned = true),
+            TabState("", ""),
+            TabState("https://github.com/pulls", "Pull requests", group = "g1"),
+            TabState("https://github.dev", "github.dev", group = "g1"),
+            TabState("https://developer.android.com", "Android Developers", group = "g2"),
+            TabState("https://example.com", "Example"),
+        )
+        SessionStore(RuntimeEnvironment.getApplication()).saveCurrent(
+            Session(name = null, tabs = tabs, activeIndex = 1, savedAt = 0, tabDisplay = display, groups = groups),
+        )
+    }
+
+    private fun launch(): Activity {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        ShadowLooper.idleMainLooper()
+        return activity
+    }
+
+    private fun assertNoAccessibilityErrors(activity: Activity) = assertNoAccessibilityErrors(activity.window.decorView)
+
+    private fun assertNoAccessibilityErrors(root: View) {
+        val errors = accessibilityErrors(root)
+        val report = errors.joinToString("\n") { result ->
+            val element = result.element
+            "${result.sourceCheckClass.simpleName}: ${result.getMessage(Locale.ENGLISH)}" +
+                " [${element?.className} \"${element?.contentDescription ?: element?.text ?: ""}\" ${element?.boundsInScreen}]"
+        }
+        assertTrue("Accessibility errors:\n$report", errors.isEmpty())
+    }
+
+    internal companion object {
+        const val WIDE = "w1280dp-h800dp-land-hdpi"
+        const val COMPACT = "w400dp-h800dp-port-xxhdpi"
+
+        /**
+         * Every error and warning the latest ATF preset finds under [root], judging contrast on a real rendering of it.
+         * Warnings count because ATF reports contrast and duplicate labels as warnings.
+         */
+        fun accessibilityErrors(root: View): List<AccessibilityHierarchyCheckResult> {
+            val hierarchy = AccessibilityHierarchyAndroid.newBuilder(root).build()
+            val parameters = Parameters().apply { putScreenCapture(BitmapImage(render(root))) }
+            val dimmed = root.findViewById<View>(R.id.scrim)?.takeIf { it.isShown }?.let(::screenBounds)
+            return AccessibilityCheckPreset.getAccessibilityHierarchyChecksForPreset(AccessibilityCheckPreset.LATEST)
+                .flatMap { it.runCheckOnHierarchy(hierarchy, null, parameters) }
+                .filter { it.type == AccessibilityCheckResultType.ERROR || it.type == AccessibilityCheckResultType.WARNING }
+                .filterNot { isIntended(it, dimmed) }
+        }
+
+        /** The findings that follow from a design choice rather than a defect. */
+        private fun isIntended(result: AccessibilityHierarchyCheckResult, dimmed: Rect?): Boolean {
+            val element = result.element ?: return false
+            val check = result.sourceCheckClass.simpleName
+            // The sidebar's width is fixed on purpose: the user drags it to the width they want, and its rows ellipsize.
+            if (check == "TextSizeCheck" && element.resourceName == "xyz.amasuda.ws:id/sidebar") return true
+            // Behind the open phone drawer the page is dimmed on purpose and hidden from screen readers.
+            if (dimmed == null || element.isImportantForAccessibility || check !in CONTRAST_CHECKS) return false
+            val bounds = element.boundsInScreen
+            return dimmed.contains(bounds.left, bounds.top, bounds.right, bounds.bottom)
+        }
+
+        private val CONTRAST_CHECKS = setOf("TextContrastCheck", "ImageContrastCheck")
+
+        private fun screenBounds(view: View): Rect {
+            val location = IntArray(2).also { view.getLocationOnScreen(it) }
+            return Rect(location[0], location[1], location[0] + view.width, location[1] + view.height)
+        }
+
+        /** Draws [root] where it sits on the screen, since ATF looks up elements by their screen bounds. */
+        private fun render(root: View): Bitmap {
+            val bounds = screenBounds(root)
+            val bitmap = Bitmap.createBitmap(bounds.right, bounds.bottom, Bitmap.Config.ARGB_8888)
+            Canvas(bitmap).apply { translate(bounds.left.toFloat(), bounds.top.toFloat()) }.also(root::draw)
+            return bitmap
+        }
+    }
+}

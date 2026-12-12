@@ -67,14 +67,15 @@ wide (DeX)                                    compact (phone)
 
 ### Tab groups
 
-- A **group** is a named, collapsible set of adjacent tabs, drawn as a header (▾, a dot of the group's color, the name, and the tab count in a circle at its right end that stays visible when a long name is cut short) with its tabs indented under it, each with a thin bar of the group's color at its start edge. Groups are saved per session (`groups`)
+- A **group** is a named, collapsible set of adjacent tabs, drawn as a 48dp-tall header (a vector chevron in the text color, 20dp, or 16dp on the icon rail, pointing down when expanded and right when collapsed; a dot of the group's color, the name, and the tab count in a circle at its right end that stays visible when a long name is cut short) with its tabs indented under it, each with a thin bar of the group's color at its start edge. Groups are saved per session (`groups`)
 - **Colors**: a new group gets the first color of a fixed palette (Chrome's dark-theme group colors: blue, red, yellow, green, pink, purple, cyan, orange, grey) that no other group has, and the least used one once all are taken (`GroupColors`). Groups saved without a color get one on load. The header's menu has Color: a swatch per color, or Auto to pick an automatic one again
 - **Drag and drop** decides grouping (`TabGroups.drop`). While dragging, the list shows the result before release (`TabGroups.effect`): a filled blue box around the tab or header it groups with, otherwise a blue line that is indented when the tab ends up in a group and full width when it does not. A label at the right end says what happens: Move / New group / Add to <group> / Remove from <group> (no label on the icon rail). Dropping onto a tab of its own group is just a move, so it shows a line:
   - onto the middle of a tab: joins its group, or makes a new group "Group N" with it
   - onto the lower half of a group's header: becomes the group's first tab
   - between two tabs of the same group: joins it; anywhere else (including the upper half of a header): leaves its group
 - The tabs of a group always stay together: a tab opened from a grouped tab (links, `target=_blank`, background tabs) joins its group, and any tab inserted inside a group joins it (`TabGroups.groupForInsert`). Removing a tab from the middle of a group moves it after the group
-- Tap a header to collapse / expand. A collapsed group still shows its active tab. Long-press or right-click a header for rename, collapse / expand, color, ungroup and close group
+- Tap a header to collapse / expand. A collapsed group shows only its header and hides all its tabs, the shown one included: the page stays in the web area, the header is highlighted in its place, and keys (J / K, Ctrl+Tab) can still switch to hidden tabs (`TabGroups.rows`, `TabGroups.rowShowing`). Long-press or right-click a header for rename, collapse / expand, color, ungroup and close group
+- **Move a group**: long-press its header and drag it (touch or mouse); releasing without moving opens the group menu instead. A blue line shows where the whole group lands, keeping its tabs' order. It never lands among the pinned tabs, and a drop inside another group moves to that group's nearer edge (`TabGroups.gapAt`, `TabGroups.moveGroup`)
 - Groups without tabs are removed. Sessions saved with broken groups (unknown ids, split groups) are repaired on load (`TabGroups.normalize`)
 
 ### Back / forward history
@@ -252,6 +253,14 @@ wide (DeX)                                    compact (phone)
 - Icons are characters for now (☰ ← → ⟳ ★ ⛶ >_ ⋮) at 20sp; search tabs is a vector drawable (`ic_search`) since no font has a clear search glyph
 - The menu ⋮ leaves out tab operations the tab list already has (new tab, search, pin / unpin, groups, tab display); their shortcuts still work. Only "Reopen closed tab" stays, as it has no button
 
+### Accessibility
+
+- Everything tappable is at least **48dp × 48dp** (`TOUCH_TARGET_DP`): toolbar buttons, tab rows and their ×, group headers, list rows, text fields. The address bar is 48dp tall with its pill drawn smaller inside; on the icon rail the rows fill the full 48dp width
+- Text has at least **4.5:1 contrast** on its background; `Palette.MUTED` is the dimmest grey that meets it on every panel color
+- Every control has a label for screen readers (icon buttons, ×: "Close <tab>", the drawer's dim area: "Hide the tab list"), with no two controls sharing one (the ★ button is "Stars menu", the Home heading "Stars"). Section labels are headings
+- While the phone drawer is open, the page behind it is hidden from screen readers
+- Checked on every PR (see [Accessibility checks](#accessibility-checks))
+
 ## Architecture
 
 ### Principles
@@ -260,6 +269,15 @@ wide (DeX)                                    compact (phone)
   - Why: to stay small and hard to break with builds and updates, and to keep JVM unit tests easy
 - Persistence is JSON (`org.json`) in `SharedPreferences` (`ws`)
 - Logic that does not depend on the Android framework (URL parsing, JSON conversion, keymaps) is kept separate and checked with JVM unit tests
+
+### Accessibility checks
+
+- **Android Lint** fails the build on its accessibility checks (`ClickableViewAccessibility`, `ContentDescription`, `GetContentDescriptionOverride`, `KeyboardInaccessibleWidget`, `LabelFor`, `SmallSp`, `SpUsage`; see `lint` in `app/build.gradle.kts`)
+- **`AccessibilityTest`** runs Google's Accessibility Test Framework (ATF, latest preset) on the JVM with Robolectric: it launches `MainActivity` with a seeded session (pinned tab, Home, an open and a collapsed group) and checks the wide window (each tab display, English and Japanese), the phone with the drawer open and with Home, and the tab search dialog. Contrast is judged on a real rendering (`@GraphicsMode(NATIVE)`), and ATF warnings (contrast, duplicate labels) fail like errors
+- Intended exceptions are listed in `AccessibilityTest.isIntended` with the reason (the user-sized sidebar's fixed width; the dimmed page behind the open drawer)
+- `AccessibilityCheckerTest` makes sure the checks really catch low contrast, small targets, missing and duplicate labels under Robolectric
+- Test-only dependencies: Robolectric and ATF (they need `android.useAndroidX=true`; the app itself still has no dependencies). Robolectric runs SDK 35 (`src/test/resources/robolectric.properties`) because SDK 36 needs Java 21 and the build uses 17
+- They run in CI's `build` job (`testReleaseUnitTest lintRelease`), which is the required check for `preview-release` and `main`
 
 ### Files
 
@@ -287,7 +305,7 @@ wide (DeX)                                    compact (phone)
 | `UserScriptHttp.kt` | `HttpFetcher` / `UrlConnectionFetcher` (requests outside the page, with the WebView's cookies through `CookieJar`), `XhrRequest` (a `GM_xmlhttpRequest` call and its answer) |
 | `UserScriptBridge.kt` | `UserScriptBridge` (one tab's scripts: what to inject per document, the `wsUserScripts` interface and its checks, `WS.run`'s allowed actions), `UserScriptHost` (what it needs from the app), `UserScriptRuntime` (the injected GM_* and `WS.*` APIs) |
 | `Web.kt` | `UrlInput` (address bar input → URL), `UserAgent` (desktop UA), `LinkClicks` (Ctrl+click / middle-click), `PageFixes` (per-site CSS fixes), constants |
-| `Ui.kt` | Colors and `dp()`, `SidebarWidth` (sidebar width range and which bound a width has reached) |
+| `Ui.kt` | Colors (`Palette`) and `dp()`, `SidebarWidth` (sidebar width range and which bound a width has reached) |
 | `res/values/strings.xml` / `res/values-ja/strings.xml` | UI text in English (default) / Japanese |
 
 ### Stored data (SharedPreferences `ws`)
@@ -309,7 +327,7 @@ User scripts are not in SharedPreferences either, since they and their `@require
 
 ### Main flows
 
-- **Tabs**: `tabs`, `activeIndex` and `groups`. New tabs go through `insertTab` (keeps pinned tabs first and groups together, shifts `activeIndex`) and reordering through `reorderTabs` (keeps the same tab active); group changes from `TabGroups` come back as a list of `Placed` that `applyPlacement` applies. The tab list is drawn from `TabGroups.rows` (headers and tabs), and `renderedRows` maps each child view back to its row. Dragging uses the framework's drag and drop: the tab's long-press starts it, `TabDragListener` on the list's scroll view shows the drop indicator from `TabGroups.dropAt` on each location event (skipped until the redrawn list is laid out) and moves the tab on `ACTION_DROP`. A tab's WebView is created the first time it is shown. Hidden tabs are `GONE` to keep their state. `target=_blank` / `window.open` become new tabs in `onCreateWindow`
+- **Tabs**: `tabs`, `activeIndex` and `groups`. New tabs go through `insertTab` (keeps pinned tabs first and groups together, shifts `activeIndex`) and reordering through `reorderTabs` (keeps the same tab active); group changes from `TabGroups` come back as a list of `Placed` that `applyPlacement` applies. The tab list is drawn from `TabGroups.rows` (headers and tabs), and `renderedRows` maps each child view back to its row. Dragging uses the framework's drag and drop: the long-press of a tab or a group's header starts it (`dragTab` / `dragGroup`), `HoldDrag` decides whether it moved past the touch slop or was released in place (which opens the menu), `TabDragListener` on the list's scroll view shows the drop indicator from `TabGroups.dropAt` on each location event (skipped until the redrawn list is laid out) and moves the tab on `ACTION_DROP`. A tab's WebView is created the first time it is shown. Hidden tabs are `GONE` to keep their state. `target=_blank` / `window.open` become new tabs in `onCreateWindow`
 - **Auto-save**: `persist()` → `SessionStore.saveCurrent()` on `doUpdateVisitedHistory` (catches SPA pushState too), title changes, tab operations and `onStop`
 - **Shortcuts**: `dispatchKeyEvent` → `KeyBinding.of(event)` → `Keymap.actionFor()` → `perform(action)`, before the WebView sees the key, so they work whether the Vim keys script is on or off. Otherwise `forwardToPage` hands a plain printable key to the WebView when the focus is outside it (see Link hints), and everything else goes to the focused view. While the settings dialog is open keys go to the dialog, so nothing fires
 - **Window size**: `configChanges` prevents recreation; `onConfigurationChanged` reruns `applyWindowSize()` (compact / wide) and `applyFullscreen()`
@@ -355,7 +373,7 @@ merge to main ──▶ CI ──▶ GitHub Release v0.1.<run> (ws-0.1.<run>.apk
 - **Agents open PRs against `preview-release` and turn on auto-merge** (`gh pr merge --auto --merge`); they never push to, approve or merge into `main`. GitHub cannot tell agents from the owner (they use the same account), so this rule lives in CLAUDE.md
 - `preview-release` is protected by the ruleset `preview-release`: no deletion (this also keeps "delete head branches on merge" from deleting it when the release PR merges), no force pushes, and every pushed commit needs a passing `build` check, so auto-merge waits for CI and nothing unchecked is pushed directly
 - Every push to `preview-release` publishes a pre-release `v<version>-preview` (`publish-preview` job), keeping the newest 5. Pre-releases are never marked Latest, so `install.sh release` and Obtainium's ws entry ignore them. PRs no longer publish pre-releases; their APK stays in the `ws-preview` artifact
-- The `release-pr` job (`scripts/release-pr.sh`) keeps one PR "Release: preview-release → main" open, opened by github-actions[bot] so the owner can approve it. `scripts/release_pr_body.py` builds its body from the PRs merged since the last release: grouped into Features / Fixes / Internal with a line from each PR's Summary / What / Why, plus a "Check on a device" list from each PR's "Device check" section and unchecked test items. The summary between the `summary` markers at the top is kept across updates; every agent whose PR lands on `preview-release` rewrites it (Japanese, 3–6 bullets for the whole release), so the owner always sees a written summary
+- The `release-pr` job (`scripts/release-pr.sh`) keeps one PR "Release: preview-release → main" open, opened by github-actions[bot] so the owner can approve it. `scripts/release_pr_body.py` builds its body from the PRs merged since the last release: grouped into Features / Fixes / Internal with a line from each PR's Summary / What / Why, plus a "Check on a device" list from each PR's "Device check" section and unchecked test items. The summary between the `summary` markers at the top is kept across updates; every agent whose PR lands on `preview-release` rewrites it (in English, 3–6 bullets for the whole release), so the owner always sees a written summary
 - main is protected by the repository ruleset `main`: changes land only through PRs with a passing `build` check and 1 approval, merge commits only (no bypass, so admins included; no force pushes or deletions), so only reviewed code reaches the `release` environment
 - After main's CI succeeds, `sync-preview-release.yml` fast-forwards `preview-release` to main. If that is not possible (new merges arrived meanwhile, or the push changes workflows, which `GITHUB_TOKEN` may not do), it opens "Sync main into preview-release" with auto-merge; if that cannot merge either, an agent merges it
 - `publish-preview` has a write token but never checks out code; it only uploads the APK `build` produced
@@ -416,7 +434,6 @@ scripts/install.sh release      # install the latest GitHub Release as ws
 - [ ] A dedicated shortcut settings screen (search, per-action descriptions, list of conflicts)
 - [ ] Command palette (like Ctrl+Shift+P: search tabs, stars, sessions and operations together)
 - [ ] Middle-click a tab to close it
-- [ ] Drag a group's header to move the whole group
 - [ ] Hold the pointer still at the tab list's edge to keep scrolling while dragging (today it scrolls only while the pointer moves)
 - [ ] Open image links (avatars etc.) in a new tab from the long-press menu (only text links today)
 - [ ] Switching tabs on compact (swipe or a tab overview)
@@ -464,11 +481,17 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 
 ### Quality
 
-- [ ] UI tests (Robolectric or instrumented tests)
+- [ ] More UI tests with Robolectric (behavior, not only accessibility): tab drag, session restore, shortcuts
+- [ ] Accessibility checks for the other dialogs (shortcuts, sessions, user scripts) and the swipe / drag states
 - [ ] Split tab management, sidebar and dialogs out of `MainActivity` as it grows
 
 ### Done
 
+- [x] Accessibility checks on every PR (Android Lint + ATF under Robolectric) and the fixes they found: 48dp touch targets, contrast of muted text, labels for × and the drawer scrim, a distinct ★ label, headings, hiding the page behind the phone drawer
+
+- [x] A larger, clearer collapse chevron on group headers
+- [x] Drag a group's header to move the whole group
+- [x] Collapsing a group hides all its tabs, including the shown one
 - [x] The Vimium-style keys moved into a built-in user script ("ws Vim keys", on by default, can be turned off or reset), with scrolling, find, history, copy URL and tab keys added; it reaches the app through two explicitly granted `WS.*` APIs
 
 - [x] The mode display (VISUAL / INSERT / HINT) shows only while a hardware keyboard is attached, with an animation when it is plugged in or out
@@ -492,6 +515,7 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 - [x] Separate release and preview signing keys; the release key is only available to main through the `release` environment
 - [x] Register the Secrets (`WS_KEYSTORE_*`); CI on main fails without them
 - [x] English UI by default, Japanese when the device language is Japanese; docs, CLAUDE.md and PRs in English
+- [x] Everything written to the repository or GitHub is in English (PR bodies including the release PR summary, commits, comments, release notes, docs); only localized UI text is Japanese
 - [x] Open links in a new tab with Ctrl+click / middle-click; explain the ways to do it in the home Tips
 - [x] Change text size (per tab, saved in the session)
 - [x] Fix the blank strip left of the content after hiding the sidebar
@@ -559,3 +583,8 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-12-12 | Keep the bridge minimal and Vimium-first: only `WS.setMode` and `WS.run`, and `WS.run` allows exactly the actions the Vim keys use (next / previous / close / reopen / new tab, address bar, search tabs). They need an explicit `@grant` (not implied by having no `@grant`), any script may grant them, and `WS.run` only works within 1.5 s of a key press in the visible tab. The keymap's "Link hints" actions reach the script through a `ws:command` DOM event instead of a `WS.registerCommand` API, and there is no help-text override for the mode display | Tampermonkey-like, but nothing a script can do beyond what the Vim keys need. Limiting by grant instead of by "is built-in" keeps replacing the script possible (a built-in's id can be copied, so it would not be a real boundary anyway). The key-press window keeps a page that got hold of a token from closing tabs on its own. A DOM event needs no new API, and a page firing it only shows hints, which it cannot pick since the script ignores untrusted keys |
 | 2026-12-12 | The mode display is hidden while no script has reported a mode on the page (`BrowserTab.inputMode` is null), and plain keys are only handed to the page from outside the WebView while it is in visual mode | When the Vim keys are off (or excluded on the site) a "VISUAL · f link hints" pill would be wrong, and keys should not be redirected to a page that does not use them |
 | 2026-12-12 | Release train: agents' PRs auto-merge into the long-lived `preview-release`, each merge publishes ws preview as `v<version>-preview`, and github-actions[bot] keeps a "Release: preview-release → main" PR whose body summarizes the merged PRs; the owner approves and merges it (1 approval, merge commits only), then main is synced back. Per-PR pre-releases are dropped | The owner wants to check only the release to main, not every PR. One ws preview app cannot follow both per-PR builds and a branch without versionCode going back and forth. A bot-authored PR is one the owner can approve, while agents share the owner's account and are kept off main by CLAUDE.md |
+| 2026-12-12 | Everything written to the repository or GitHub is in English, including the release PR summary; only deliberately localized UI text (`values-ja`, the built-in user script's Japanese labels) is Japanese | Both ws and GuitarMR are public, so anyone reading them should be able to follow along |
+| 2026-12-12 | A group's header long-press starts a framework drag like a tab's, and a release without moving opens the group menu (right-click still opens it directly). A dropped group snaps out of other groups and the pinned tabs | Group headers only had a menu on long-press, so a drag never started. Reusing the tab drag keeps one gesture and the same drop line; snapping keeps groups adjacent without a separate drop mode |
+| 2026-12-12 | A collapsed group hides all its tabs, the shown one too (not Chrome's "keep the active tab visible"); its header is highlighted instead and the list scrolls to it | The owner wants a collapsed group to tidy the list away completely. Highlighting the header still tells where the shown page lives |
+| 2026-12-12 | Group headers use a vector chevron (`ic_chevron`, tinted with the text color, rotated for collapsed) instead of the ▾ / ▸ glyphs, and are at least 48dp tall | The 12sp glyphs were too small to read; a drawable renders the same on every device font, and since the whole header toggles the group, its height is the touch target |
+| 2026-12-12 | Check accessibility on every PR with Android Lint (accessibility issues as errors) and Google's ATF run by Robolectric on the JVM over real screens, failing on ATF warnings too; fix to 48dp touch targets everywhere, DeX included | No emulator in CI, and the UI is built in code, so lint alone sees little. ATF on a rendered window covers touch targets, contrast and labels like Lighthouse does for the web. Tab rows grow from 36dp to 48dp (like the group headers) since the same list is used by touch on DeX and phones |

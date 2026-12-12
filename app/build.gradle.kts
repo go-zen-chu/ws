@@ -57,6 +57,22 @@ android {
     lint {
         abortOnError = true
         warningsAsErrors = false
+        // Accessibility problems fail the build; the JVM tests in AccessibilityTest cover what lint cannot see
+        // in a UI built in code (touch targets, contrast, labels at runtime).
+        error += listOf(
+            "ClickableViewAccessibility",
+            "ContentDescription",
+            "GetContentDescriptionOverride",
+            "KeyboardInaccessibleWidget",
+            "LabelFor",
+            "SmallSp",
+            "SpUsage",
+        )
+    }
+
+    testOptions {
+        // Robolectric needs the merged resources and assets to start MainActivity.
+        unitTests.isIncludeAndroidResources = true
     }
 }
 
@@ -68,6 +84,8 @@ kotlin {
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("com.google.android.apps.common.testing.accessibility.framework:accessibility-test-framework:4.1.1")
     // android.jar only ships stubs of org.json, so JVM unit tests need the real one.
     testImplementation("org.json:json:20240303")
 }
