@@ -74,7 +74,7 @@ wide (DeX)                                    compact (phone)
   - onto the lower half of a group's header: becomes the group's first tab
   - between two tabs of the same group: joins it; anywhere else (including the upper half of a header): leaves its group
 - The tabs of a group always stay together: a tab opened from a grouped tab (links, `target=_blank`, background tabs) joins its group, and any tab inserted inside a group joins it (`TabGroups.groupForInsert`). Removing a tab from the middle of a group moves it after the group
-- Tap a header to collapse / expand. A collapsed group still shows its active tab. Long-press or right-click a header for rename, collapse / expand, color, ungroup and close group
+- Tap a header to collapse / expand. A collapsed group shows only its header and hides all its tabs, the shown one included: the page stays in the web area, the header is highlighted in its place, and keys (J / K, Ctrl+Tab) can still switch to hidden tabs (`TabGroups.rows`, `TabGroups.rowShowing`). Long-press or right-click a header for rename, collapse / expand, color, ungroup and close group
 - **Move a group**: long-press its header and drag it (touch or mouse); releasing without moving opens the group menu instead. A blue line shows where the whole group lands, keeping its tabs' order. It never lands among the pinned tabs, and a drop inside another group moves to that group's nearer edge (`TabGroups.gapAt`, `TabGroups.moveGroup`)
 - Groups without tabs are removed. Sessions saved with broken groups (unknown ids, split groups) are repaired on load (`TabGroups.normalize`)
 
@@ -470,6 +470,7 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 ### Done
 
 - [x] Drag a group's header to move the whole group
+- [x] Collapsing a group hides all its tabs, including the shown one
 - [x] The Vimium-style keys moved into a built-in user script ("ws Vim keys", on by default, can be turned off or reset), with scrolling, find, history, copy URL and tab keys added; it reaches the app through two explicitly granted `WS.*` APIs
 
 - [x] The mode display (VISUAL / INSERT / HINT) shows only while a hardware keyboard is attached, with an animation when it is plugged in or out
@@ -563,3 +564,4 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-12-12 | Release train: agents' PRs auto-merge into the long-lived `preview-release`, each merge publishes ws preview as `v<version>-preview`, and github-actions[bot] keeps a "Release: preview-release → main" PR whose body summarizes the merged PRs; the owner approves and merges it (1 approval, merge commits only), then main is synced back. Per-PR pre-releases are dropped | The owner wants to check only the release to main, not every PR. One ws preview app cannot follow both per-PR builds and a branch without versionCode going back and forth. A bot-authored PR is one the owner can approve, while agents share the owner's account and are kept off main by CLAUDE.md |
 | 2026-12-12 | Everything written to the repository or GitHub is in English, including the release PR summary; only deliberately localized UI text (`values-ja`, the built-in user script's Japanese labels) is Japanese | Both ws and GuitarMR are public, so anyone reading them should be able to follow along |
 | 2026-12-12 | A group's header long-press starts a framework drag like a tab's, and a release without moving opens the group menu (right-click still opens it directly). A dropped group snaps out of other groups and the pinned tabs | Group headers only had a menu on long-press, so a drag never started. Reusing the tab drag keeps one gesture and the same drop line; snapping keeps groups adjacent without a separate drop mode |
+| 2026-12-12 | A collapsed group hides all its tabs, the shown one too (not Chrome's "keep the active tab visible"); its header is highlighted instead and the list scrolls to it | The owner wants a collapsed group to tidy the list away completely. Highlighting the header still tells where the shown page lives |
