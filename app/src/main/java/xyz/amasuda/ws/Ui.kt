@@ -14,7 +14,9 @@ object Palette {
     /** A brighter accent for feedback that must stand out, such as the sidebar being resized. */
     val ACCENT_STRONG = 0xFF2F8FE0.toInt()
     val TEXT = 0xFFCCCCCC.toInt()
-    val MUTED = 0xFF8B8B8B.toInt()
+
+    /** The dimmest text that still has 4.5:1 contrast on every background above (INPUT is the lightest). */
+    val MUTED = 0xFFB0B0B0.toInt()
 }
 
 fun Context.dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
