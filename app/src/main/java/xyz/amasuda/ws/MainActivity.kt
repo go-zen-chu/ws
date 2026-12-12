@@ -1,5 +1,8 @@
 package xyz.amasuda.ws
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
@@ -705,7 +708,7 @@ class MainActivity : Activity() {
             when (row) {
                 is TabRow.Header -> groups.firstOrNull { it.id == row.group }?.let { tabList.addView(groupHeader(it, row)) }
                     ?: tabList.addView(View(this))
-                is TabRow.Tab -> tabList.addView(tabRow(tabs[row.index], row.index))
+                is TabRow.Tab -> tabList.addView(swipeToClose(tabRow(tabs[row.index], row.index), tabs[row.index]))
             }
         }
         // While a tab is dragged the list follows the finger instead of the active tab.
@@ -765,6 +768,96 @@ class MainActivity : Activity() {
                 // Grouped tabs are indented under their header; a gap separates the pinned tabs from the rest.
                 if (tab.group != null && !iconOnly) marginStart = dp(GROUP_INDENT_DP)
                 bottomMargin = dp(if (lastPinned) PINNED_GAP_DP else 1)
+            }
+        }
+    }
+
+    /**
+     * Lets a tab row be swiped left to close its tab: the row follows the finger or mouse over a red trash,
+     * which lights up (with a tick) once releasing closes the tab; released earlier, the row springs back.
+     * Pinned tabs, which have no ×, are not swiped away.
+     */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun swipeToClose(row: View, tab: BrowserTab): View {
+        if (tab.pinned) return row
+        val trash = FrameLayout(this).apply {
+            visibility = View.INVISIBLE
+            alpha = TAB_SWIPE_IDLE_ALPHA
+            background = GradientDrawable().apply {
+                cornerRadius = dp(4).toFloat()
+                setColor(TAB_SWIPE_RED)
+            }
+            addView(ImageView(context).apply { setImageResource(R.drawable.ic_trash) },
+                FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).apply {
+                    marginEnd = dp(TAB_SWIPE_TRASH_MARGIN_DP)
+                })
+        }
+        val container = FrameLayout(this).apply {
+            layoutParams = row.layoutParams
+            addView(trash, MATCH_PARENT, MATCH_PARENT)
+            addView(row, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        val gesture = TabSwipe(
+            ViewConfiguration.get(this).scaledTouchSlop.toFloat(),
+            dp(TAB_SWIPE_TRASH_MARGIN_DP * 2 + TAB_SWIPE_TRASH_DP).toFloat(),
+        )
+        row.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    gesture.down(e.rawX, e.rawY, v.width.toFloat())
+                    false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    // A long-press has picked the tab up to move it.
+                    if (dragTab != null) gesture.cancel()
+                    val wasSwiping = gesture.swiping
+                    val wasArmed = gesture.armed
+                    gesture.move(e.rawX, e.rawY)
+                    if (!gesture.swiping) return@setOnTouchListener false
+                    if (!wasSwiping) {
+                        // From here the swipe owns the touch: no list scroll, no tap, no long-press.
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                        v.cancelLongPress()
+                        v.onTouchEvent(MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL })
+                        trash.visibility = View.VISIBLE
+                    }
+                    v.translationX = gesture.offset
+                    if (gesture.armed != wasArmed) {
+                        trash.alpha = if (gesture.armed) 1f else TAB_SWIPE_IDLE_ALPHA
+                        if (gesture.armed) v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val wasSwiping = gesture.swiping
+                    val close = if (e.actionMasked == MotionEvent.ACTION_UP) gesture.up() else false.also { gesture.cancel() }
+                    when {
+                        close -> slideOutAndClose(container, v, tab)
+                        wasSwiping -> v.animate().translationX(0f).setDuration(TAB_SWIPE_ANIM_MS)
+                            .withEndAction { trash.visibility = View.INVISIBLE }
+                    }
+                    wasSwiping
+                }
+                else -> false
+            }
+        }
+        return container
+    }
+
+    /** Slides a swiped row out, folds its space away, then closes the tab like ×. */
+    private fun slideOutAndClose(container: View, row: View, tab: BrowserTab) {
+        row.isEnabled = false
+        row.animate().translationX(-row.width.toFloat()).setDuration(TAB_SWIPE_ANIM_MS).withEndAction {
+            val height = container.height
+            ValueAnimator.ofInt(height, 0).apply {
+                duration = TAB_SWIPE_ANIM_MS
+                addUpdateListener {
+                    container.layoutParams = container.layoutParams.apply { this.height = it.animatedValue as Int }
+                }
+                addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) = closeTab(tabs.indexOf(tab))
+                })
+                start()
             }
         }
     }
@@ -2809,6 +2902,11 @@ class MainActivity : Activity() {
         const val MODE_INDICATOR_FOLDED_SCALE = 0.2f
         const val TAB_ICON_DP = 16
         const val DRAGGED_TAB_ALPHA = 0.4f
+        const val TAB_SWIPE_RED = 0xFFC42B1C.toInt()
+        const val TAB_SWIPE_IDLE_ALPHA = 0.55f
+        const val TAB_SWIPE_TRASH_DP = 18
+        const val TAB_SWIPE_TRASH_MARGIN_DP = 12
+        const val TAB_SWIPE_ANIM_MS = 140L
         const val TAB_DRAG_EDGE_DP = 32
         const val TAB_DRAG_SCROLL_DP = 16
         const val PULL_TRIGGER_DP = 64
