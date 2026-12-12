@@ -57,6 +57,7 @@ wide (DeX)                                    compact (phone)
 
 - Tabs are a **vertical list** in the sidebar, with search (magnifier) and new tab (+) at its top. It scrolls to keep the active tab in view
 - **Move**: long-press a tab and drag it up or down (touch or mouse). A blue line shows where it will land, and the list scrolls at its edges. Releasing without moving opens the tab menu (right-click opens it directly)
+- **Swipe to close**: drag a tab to the left (touch or mouse) and it slides over a red trash. Once the trash is fully shown (40% of the row, or the whole trash on the icon rail) it lights up with a tick, and releasing closes the tab like × (Ctrl+Shift+T reopens it); released earlier, the row springs back. Only a drag that first moves mostly left swipes, so scrolling the list and long-press dragging work as before. Pinned tabs are not swiped (`TabSwipe`)
 - **Tab menu**: pin / unpin, add to group (new or existing) / remove from group, tab display, close
 - **Pinned tabs** stay at the top of the list, always show their icon and have no × (Ctrl+W still closes them). They are never grouped, can be reordered among themselves but not mixed with the others; new tabs never land among them. Pinning is saved with the tab in the session
 - **Tab display** (the tab menu → "Tab display"): icon and title (default) / title only / icon only. Icon only narrows the list to a 48dp rail of icons without × (and without resizing). Saved per session (`tabDisplay`), so each workspace can look different
@@ -234,6 +235,7 @@ wide (DeX)                                    compact (phone)
 | `PageSnapshots.kt` | `PageSnapshots` (snapshot keys, age and size rules, pruning) and `PageSnapshotStore` (JPEGs in the cache directory, written off the main thread) |
 | `Session.kt` | `TabState` / `Session` (tabs, active tab, tab display) and `SessionStore` (the current session + named sessions), `TextZoom` (text size steps) |
 | `Shortcuts.kt` | `KeyBinding` / `ShortcutAction` / `Keymap` and `KeymapStore` |
+| `TabSwipe.kt` | `TabSwipe`: decides when a drag on a tab row swipes it left and when releasing closes the tab |
 | `PullToRefresh.kt` | `PullToRefresh` (injected script that says whether a touch may pull) and `PullGesture` (decides when a pull reloads) |
 | `LinkHints.kt` | `InputMode` (visual / insert) and `LinkHints`: the injected script for F / Shift+F link hints and the modes, and the label generator it calls through `wsHints` |
 | `SettingsBackup.kt` | `SettingsBackup`: the exported settings file (shortcuts and stars) and its validation |
@@ -350,6 +352,7 @@ scripts/install.sh release      # install the latest GitHub Release as ws
 - [ ] Do the text size shortcuts work on a JIS keyboard (Ctrl+Shift+; is assigned as Ctrl++)? Is it a problem that ws takes Ctrl+0 (focus sidebar in VS Code) on github.dev?
 - [ ] Sidebar resizing: can the edge be grabbed with a DeX mouse, and is it easy with touch on a phone (the grab area is 12dp)?
 - [ ] Tab dragging: does a long-press drag work with touch and the DeX mouse, and does releasing without moving open the menu? Does the list scroll at its edges? Are the "onto" (middle half) and "between" (edges) zones easy to hit?
+- [ ] Swipe to close: does a left swipe on a tab close it with touch, the DeX mouse and on a Quest, without getting in the way of scrolling the list, long-press dragging or resizing the sidebar?
 - [ ] Is the vertical tab list comfortable on a phone, where it is a drawer that starts hidden?
 - [ ] Does DeX / One UI take Ctrl+Shift+A (search tabs) before the app?
 - [ ] Do favicons show up for GitHub and github.dev (WebView sends `onReceivedIcon`)?
@@ -419,6 +422,7 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 
 ### Done
 
+- [x] Swipe a tab to the left to close it, over a red trash that lights up once releasing closes it
 - [x] Sidebar resizing shows feedback: a visible grip, a lit edge on hover, and while dragging a tinted, outlined sidebar with its width; double-tap resets the width
 - [x] Reopening ws after Android ended it shows a snapshot of the page at once while the page reloads
 - [x] Group colors (like Chrome): automatic, and changeable from the header's menu
@@ -498,3 +502,4 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-11-15 | Run user scripts natively: metadata, matching, storage and the GM_* runtime are our own code; scripts are injected with `evaluateJavascript` and privileged calls go through a per-tab `@JavascriptInterface` that checks a per-document token, the `@grant`s and `@connect` (asking once for other hosts) | Tampermonkey is not available for a WebView, and AndroidX WebKit (`addDocumentStartJavaScript`, per-frame injection) would be the first dependency. A WebView has no isolated world, so the checks keep a page from using more than what a script running on it was granted |
 | 2026-12-08 | While the sidebar's edge is dragged, tint and outline the whole sidebar and show its width beside the edge; a grip and hover highlight hint at the edge beforehand; double-tap resets | A 1dp line turning blue under a finger gave no sign that resizing had started, and a 3dp line with a faint tint was still too subtle on a device. Marking the whole sidebar shows what is being resized, the number shows how far, and "min" / "max" explains why it stopped. Double-click to reset follows VS Code's sashes |
 | 2026-12-10 | Groups get a color automatically (the first one no other group has, then the least used) and can be recolored from the header's menu; the color shows as a dot on the header and a thin bar on the group's tabs. Auto re-picks a color rather than being a stored mode | Neighboring groups should differ at a glance without any setup. Marks instead of colored backgrounds keep the light text readable on every color. A stored "auto" mode would need re-coloring rules on every change, while re-picking once gives the same result with no extra state |
+| 2026-12-10 | Close a tab by swiping it left over a red trash; it closes only once the trash is fully shown and the swipe is released, and pinned tabs are not swiped | Swipe to dismiss is the familiar mobile gesture and spares hitting the small ×. Showing the trash first and closing on release gives a chance to back out; deciding by the first move's direction keeps vertical scrolling and long-press dragging as they were |
