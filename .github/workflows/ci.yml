@@ -2,7 +2,7 @@ name: ci
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, preview-release]
   workflow_dispatch:
 
 permissions:
@@ -21,7 +21,7 @@ jobs:
       WS_PREVIEW_KEY_ALIAS: ws-preview
       WS_PREVIEW_KEY_PASSWORD: ${{ secrets.WS_PREVIEW_KEY_PASSWORD }}
       WS_VERSION_CODE: ${{ github.run_number }}
-      WS_PREVIEW_LABEL: ${{ github.event_name == 'pull_request' && format('pr{0}', github.event.number) || github.ref_name }}
+      WS_PREVIEW_LABEL: ${{ github.event_name == 'pull_request' && format('pr{0}', github.event.number) || github.ref_name == 'preview-release' && 'preview' || github.ref_name }}
       WS_PREVIEW_CERT_SHA256: b02ecff673c45ad4f5715614be54f0fda1e2e7ca1a2e207371eb52cb1fb62053
     steps:
       - name: Checkout
@@ -59,29 +59,30 @@ jobs:
           mkdir -p dist
           label="${WS_PREVIEW_LABEL//[^A-Za-z0-9._-]/-}"
           cp app/build/outputs/apk/debug/app-debug.apk "dist/ws-preview-$WS_VERSION_NAME-$label.apk"
-      # PR builds are installed into the preview app with scripts/install.sh preview.
+      # PR builds can be installed into the preview app with scripts/install.sh preview <PR>.
       - name: Upload preview APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ws-preview
           path: dist/ws-preview-*.apk
 
-  # Same-repo PRs publish their preview APK as a pre-release so Obtainium can track it.
-  # The tag matches the preview's versionName (<version>-pr<N>) so Obtainium can tell what is installed.
-  # This job never checks out or runs PR code, so the write token only touches the APK build produced.
+  # Every push to preview-release (each merged PR) publishes the preview APK as a pre-release so Obtainium can track it.
+  # The tag matches the preview's versionName (<version>-preview) so Obtainium can tell what is installed.
   publish-preview:
     needs: build
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' && github.ref == 'refs/heads/preview-release'
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    concurrency: preview-pr${{ github.event.number }}
+    # Queued runs are replaced by newer ones, so a burst of merges publishes only the newest build.
+    concurrency: publish-preview
+    outputs:
+      url: ${{ steps.publish.outputs.url }}
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      PR: ${{ github.event.number }}
-      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       VERSION: ${{ needs.build.outputs.version }}
+      KEEP: 5
     steps:
       - name: Download preview APK
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -89,19 +90,42 @@ jobs:
           name: ws-preview
           path: dist
       - name: Publish pre-release
+        id: publish
         run: |
-          tag="v$VERSION-pr$PR"
-          gh release create "$tag" dist/*.apk --prerelease --latest=false --target "$HEAD_SHA" \
-            --title "ws preview $VERSION (PR #$PR)" \
-            --notes "Preview build of #$PR (${HEAD_SHA:0:7}). Installs as ws preview (xyz.amasuda.ws.preview)."
-      # Keep only the newest build per PR; preview-cleanup.yml deletes the rest when the PR closes.
-      - name: Delete older pre-releases of this PR
+          tag="v$VERSION-preview"
+          gh release create "$tag" dist/*.apk --prerelease --latest=false --target "$GITHUB_SHA" \
+            --title "ws preview $VERSION" \
+            --notes "Preview build of preview-release (${GITHUB_SHA:0:7}). Installs as ws preview (xyz.amasuda.ws.preview)."
+          echo "url=https://github.com/$GH_REPO/releases/tag/$tag" >> "$GITHUB_OUTPUT"
+      - name: Delete older preview pre-releases
         run: |
-          gh release list --limit 200 --json tagName -q '.[].tagName' \
-            | { grep -E -- "-pr$PR\$" || true; } | { grep -vxF "v$VERSION-pr$PR" || true; } \
+          gh release list --limit 200 --json tagName,createdAt -q 'sort_by(.createdAt) | reverse | .[].tagName' \
+            | { grep -E -- "-preview\$" || true; } | tail -n +$((KEEP + 1)) \
             | xargs -r -n1 gh release delete --cleanup-tag --yes
 
-  # Only main publishes a GitHub Release; PRs only publish pre-releases.
+  # Keeps one standing "Release: preview-release → main" PR whose body summarizes the PRs merged since the last release.
+  # It is opened by github-actions[bot], so the owner can approve it; only the owner merges it.
+  release-pr:
+    needs: publish-preview
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency: release-pr
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PREVIEW_URL: ${{ needs.publish-preview.outputs.url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Open or update the release PR
+        run: scripts/release-pr.sh
+
+  # Only main publishes a GitHub Release; preview-release only publishes pre-releases.
   # The release key lives in the "release" environment, which only main can deploy to.
   release:
     needs: build

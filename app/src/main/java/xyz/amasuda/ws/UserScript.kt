@@ -21,8 +21,11 @@ enum class RunAt(val key: String) {
     }
 }
 
-/** The privileged GM_* APIs a script must `@grant`; each value is the grant names that unlock it. */
-enum class GmApi(vararg val grantNames: String) {
+/**
+ * The privileged APIs a script must `@grant`; each value is the grant names that unlock it. ws's own `WS.*`
+ * APIs are [explicitOnly]: a script without any `@grant` (which gets every GM_* API) does not get them.
+ */
+enum class GmApi(vararg val grantNames: String, val explicitOnly: Boolean = false) {
     VALUES(
         "GM_getValue", "GM_setValue", "GM_deleteValue", "GM_listValues",
         "GM.getValue", "GM.setValue", "GM.deleteValue", "GM.listValues",
@@ -32,6 +35,8 @@ enum class GmApi(vararg val grantNames: String) {
     CLIPBOARD("GM_setClipboard", "GM.setClipboard"),
     NOTIFICATION("GM_notification", "GM.notification"),
     MENU("GM_registerMenuCommand", "GM.registerMenuCommand", "GM_unregisterMenuCommand"),
+    WS_MODE("WS.setMode", explicitOnly = true),
+    WS_RUN("WS.run", explicitOnly = true),
 }
 
 /** The `// ==UserScript==` metadata block of a user script (the Greasemonkey / Tampermonkey format). */
@@ -69,8 +74,8 @@ data class UserScriptMeta(
         return matches.any { UrlPatterns.match(it, url) } || includes.any { UrlPatterns.include(it, url) }
     }
 
-    /** Without any `@grant` a script gets every API, like Greasemonkey 3; `@grant none` gets none. */
-    fun allows(api: GmApi): Boolean = grants.isEmpty() || api.grantNames.any { it in grants }
+    /** Without any `@grant` a script gets every GM_* API, like Greasemonkey 3; `@grant none` gets none. */
+    fun allows(api: GmApi): Boolean = (grants.isEmpty() && !api.explicitOnly) || api.grantNames.any { it in grants }
 
     /** Where to look for a newer version, falling back to where it was installed from. */
     fun updateSource(installedFrom: String): String = downloadUrl.ifBlank { installedFrom }
@@ -178,6 +183,8 @@ data class UserScript(
     val approvedHosts: Set<String> = emptySet(),
     val installedAt: Long = 0L,
     val updatedAt: Long = 0L,
+    /** Shipped with the app (see [BuiltinScripts]): kept in step with the app's copy and never deleted. */
+    val builtin: Boolean = false,
 ) {
     val meta: UserScriptMeta = UserScriptMeta.parse(source)
     val id: String get() = meta.id
@@ -210,6 +217,7 @@ data class UserScript(
         .put("approvedHosts", JSONArray(approvedHosts.sorted()))
         .put("installedAt", installedAt)
         .put("updatedAt", updatedAt)
+        .put("builtin", builtin)
 
     companion object {
         const val FORMAT = "ws-userscript"
@@ -233,6 +241,7 @@ data class UserScript(
                 approvedHosts = List(hosts.length()) { hosts.getString(it) }.toSet(),
                 installedAt = o.optLong("installedAt"),
                 updatedAt = o.optLong("updatedAt"),
+                builtin = o.optBoolean("builtin"),
             )
         } catch (e: JSONException) {
             throw IllegalArgumentException("broken user script: ${e.message}", e)

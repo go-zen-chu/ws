@@ -1,0 +1,53 @@
+name: sync-preview-release
+on:
+  # After main's CI (and its Release) succeeded, so main's commit already has the build check preview-release requires.
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Brings main back into preview-release after a release, without force pushing.
+  sync:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    concurrency: sync-preview-release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        # Keeps the token in .git/config: this job pushes to preview-release.
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Fast-forward preview-release, or merge main into it through a PR
+        run: |
+          git fetch --quiet origin preview-release
+          main=$(git rev-parse origin/main)
+          if git merge-base --is-ancestor "$main" origin/preview-release; then
+            echo "preview-release already contains main"
+            exit 0
+          fi
+          # Right after the release PR is merged, preview-release is an ancestor of main's merge commit.
+          # GITHUB_TOKEN may not push commits that change workflows, so a failed push falls back to a PR.
+          if git merge-base --is-ancestor origin/preview-release "$main" \
+            && git push origin "$main:refs/heads/preview-release"; then
+            exit 0
+          fi
+          pr=$(gh pr list --base preview-release --head main --state open --json number -q '.[0].number')
+          if [[ -z "$pr" ]]; then
+            gh pr create --base preview-release --head main --title "Sync main into preview-release" \
+              --body "Brings the latest release on main back into preview-release. Opened by sync-preview-release.yml."
+            pr=$(gh pr list --base preview-release --head main --state open --json number -q '.[0].number')
+          fi
+          gh pr merge "$pr" --auto --merge \
+            || echo "::warning::Could not merge sync PR #$pr; an agent should merge it with gh pr merge $pr --merge"

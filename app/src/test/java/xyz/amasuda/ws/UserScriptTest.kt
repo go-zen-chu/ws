@@ -122,7 +122,24 @@ class UserScriptTest {
         val legacy = UserScriptMeta.parse(userScriptSource())
         assertTrue(GmApi.entries.none { none.allows(it) })
         assertEquals(setOf(GmApi.VALUES, GmApi.XHR), GmApi.entries.filter { some.allows(it) }.toSet())
-        assertTrue(GmApi.entries.all { legacy.allows(it) })
+        assertTrue(GmApi.entries.filterNot { it.explicitOnly }.all { legacy.allows(it) })
+    }
+
+    @Test
+    fun ifWsApisAreNotGrantedByNameEvenAScriptWithoutGrantsShouldNotGetThem() {
+        val legacy = UserScriptMeta.parse(userScriptSource())
+        val ws = UserScriptMeta.parse(userScriptSource("grant WS.setMode", "grant WS.run"))
+        assertFalse(legacy.allows(GmApi.WS_MODE) || legacy.allows(GmApi.WS_RUN))
+        assertTrue(ws.allows(GmApi.WS_MODE) && ws.allows(GmApi.WS_RUN))
+        assertFalse(ws.allows(GmApi.VALUES))
+    }
+
+    @Test
+    fun ifABuiltinScriptIsStoredItShouldStayBuiltinAndOlderFilesShouldNot() {
+        val builtin = UserScript(userScriptSource(), builtin = true)
+        assertTrue(UserScript.fromJson(builtin.toJson().toString()).builtin)
+        val older = builtin.toJson().apply { remove("builtin") }
+        assertFalse(UserScript.fromJson(older.toString()).builtin)
     }
 
     @Test
