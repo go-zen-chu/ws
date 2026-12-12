@@ -100,15 +100,15 @@ wsi preview 12   # install PR #12 only
 
 ### When the install screen appears
 
-- The first time, a screen asks to allow apps from this source ("この提供元のアプリを許可") → **allow Termux** and go back
-- Tap "Install" ("インストール"), or "Update" ("更新") from the second time on
-- If Play Protect warns you, tap "More details" ("詳細") → "Install anyway" ("インストールする"). It is your own app, so this is fine
+- The first time, a screen asks to allow apps from this source → **allow Termux** and go back
+- Tap "Install", or "Update" from the second time on
+- If Play Protect warns you, tap "More details" → "Install anyway". It is your own app, so this is fine
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 | --- | --- |
-| "App not installed" ("アプリはインストールされていません") | (1) Different signing key (a build from before step 4 is installed) → uninstall once and install again. (2) You installed a build older than the one installed (for example a PR build after a newer preview) → uninstall ws preview and install again (losing preview data is fine) |
+| "App not installed" | (1) Different signing key (a build from before step 4 is installed) → uninstall once and install again. (2) You installed a build older than the one installed (for example a PR build after a newer preview) → uninstall ws preview and install again (losing preview data is fine) |
 | "CI is failure" | The PR's build failed. Ask Claude to fix it |
 | `gh: command not found` etc. | Redo steps 1–2 |
 | `HTTP 401` / `HTTP 403` | Run `gh auth login` again |

@@ -4,7 +4,7 @@ A development workspace Android app for Samsung Galaxy DeX (Kotlin, no dependenc
 
 ## Language
 
-- English is the default language of this repository: docs, CLAUDE.md, code comments, commit messages, PR titles and descriptions, and review replies
+- This repository is public, so everything written to it or to GitHub is in English: PR titles and bodies (including the release PR summary), commit messages, review and PR comments, issues, release notes, docs (README, `docs/`, PROJECT.md, design docs, CLAUDE.md) and code comments. Write English even when the owner talks to you in Japanese. The only exception is UI text that is deliberately localized (see the next line)
 - The app UI is English by default and Japanese when the device language is Japanese. Put every user-facing string in `app/src/main/res/values/strings.xml` (English) and `values-ja/strings.xml` (Japanese); never hard-code UI text in Kotlin
 
 ## Project page
