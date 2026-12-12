@@ -718,7 +718,7 @@ class MainActivity : Activity() {
 
     private fun renderTabs() {
         tabList.removeAllViews()
-        renderedRows = TabGroups.rows(tabs.map { it.slot() }, groups, activeIndex)
+        renderedRows = TabGroups.rows(tabs.map { it.slot() }, groups)
         renderedRows.forEach { row ->
             when (row) {
                 is TabRow.Header -> groups.firstOrNull { it.id == row.group }?.let { tabList.addView(groupHeader(it, row)) }
@@ -728,7 +728,7 @@ class MainActivity : Activity() {
         }
         // While a tab is dragged the list follows the finger instead of the active tab.
         if (dragTab != null) return
-        tabScroll.post { rowOf(activeIndex)?.let { scrollTabIntoView(it) } }
+        tabScroll.post { tabList.getChildAt(TabGroups.rowShowing(renderedRows, activeIndex))?.let { scrollTabIntoView(it) } }
     }
 
     private fun rowOf(index: Int): View? =
@@ -905,7 +905,16 @@ class MainActivity : Activity() {
             if (!iconOnly) addView(groupCountBadge(row.size), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(6) })
             contentDescription = "${group.name} · ${tabCount(row.size)}"
             tooltipText = "${group.name} · ${tabCount(row.size)}"
-            background = rippleBackground()
+            // A collapsed group hides the shown tab's row, so its header stands in for it.
+            val holdsShownTab = group.collapsed && activeIndex in row.firstIndex until row.firstIndex + row.size
+            background = if (holdsShownTab) {
+                GradientDrawable().apply {
+                    cornerRadius = dp(4).toFloat()
+                    setColor(Palette.SELECTED)
+                }
+            } else {
+                rippleBackground()
+            }
             setOnClickListener { setGroupCollapsed(group.id, !group.collapsed) }
             setOnLongClickListener { groupMenu(it, group.id); true }
             setOnContextClickListener { groupMenu(it, group.id); true }

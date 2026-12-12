@@ -115,8 +115,8 @@ object TabGroups {
     // Group ids are UUIDs, so this never matches a real group.
     private const val PREVIEW_GROUP_ID = ""
 
-    /** The rows to draw. A collapsed group hides its tabs, except the active one. */
-    fun rows(slots: List<TabSlot>, groups: List<TabGroup>, activeIndex: Int): List<TabRow> {
+    /** The rows to draw. A collapsed group hides all its tabs, the active one included, and shows only its header. */
+    fun rows(slots: List<TabSlot>, groups: List<TabGroup>): List<TabRow> {
         val collapsed = groups.filter { it.collapsed }.map { it.id }.toSet()
         val rows = mutableListOf<TabRow>()
         slots.forEachIndexed { i, slot ->
@@ -124,9 +124,16 @@ object TabGroups {
             if (group != null && slots.getOrNull(i - 1)?.group != group) {
                 rows += TabRow.Header(group, i, slots.drop(i).takeWhile { it.group == group }.size)
             }
-            if (group == null || group !in collapsed || i == activeIndex) rows += TabRow.Tab(i, group)
+            if (group == null || group !in collapsed) rows += TabRow.Tab(i, group)
         }
         return rows
+    }
+
+    /** The row that shows the tab at [index]: its own row, or its group's header while the group is collapsed. */
+    fun rowShowing(rows: List<TabRow>, index: Int): Int {
+        val own = rows.indexOfFirst { it is TabRow.Tab && it.index == index }
+        if (own >= 0) return own
+        return rows.indexOfFirst { it is TabRow.Header && index in it.firstIndex until it.firstIndex + it.size }
     }
 
     /**

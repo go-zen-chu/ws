@@ -74,7 +74,7 @@ wide (DeX)                                    compact (phone)
   - onto the lower half of a group's header: becomes the group's first tab
   - between two tabs of the same group: joins it; anywhere else (including the upper half of a header): leaves its group
 - The tabs of a group always stay together: a tab opened from a grouped tab (links, `target=_blank`, background tabs) joins its group, and any tab inserted inside a group joins it (`TabGroups.groupForInsert`). Removing a tab from the middle of a group moves it after the group
-- Tap a header to collapse / expand. A collapsed group still shows its active tab. Long-press or right-click a header for rename, collapse / expand, color, ungroup and close group
+- Tap a header to collapse / expand. A collapsed group shows only its header and hides all its tabs, the shown one included: the page stays in the web area, the header is highlighted in its place, and keys (J / K, Ctrl+Tab) can still switch to hidden tabs (`TabGroups.rows`, `TabGroups.rowShowing`). Long-press or right-click a header for rename, collapse / expand, color, ungroup and close group
 - Groups without tabs are removed. Sessions saved with broken groups (unknown ids, split groups) are repaired on load (`TabGroups.normalize`)
 
 ### Back / forward history
@@ -469,6 +469,7 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 
 ### Done
 
+- [x] Collapsing a group hides all its tabs, including the shown one
 - [x] The Vimium-style keys moved into a built-in user script ("ws Vim keys", on by default, can be turned off or reset), with scrolling, find, history, copy URL and tab keys added; it reaches the app through two explicitly granted `WS.*` APIs
 
 - [x] The mode display (VISUAL / INSERT / HINT) shows only while a hardware keyboard is attached, with an animation when it is plugged in or out
@@ -561,3 +562,4 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-12-12 | The mode display is hidden while no script has reported a mode on the page (`BrowserTab.inputMode` is null), and plain keys are only handed to the page from outside the WebView while it is in visual mode | When the Vim keys are off (or excluded on the site) a "VISUAL · f link hints" pill would be wrong, and keys should not be redirected to a page that does not use them |
 | 2026-12-12 | Release train: agents' PRs auto-merge into the long-lived `preview-release`, each merge publishes ws preview as `v<version>-preview`, and github-actions[bot] keeps a "Release: preview-release → main" PR whose body summarizes the merged PRs; the owner approves and merges it (1 approval, merge commits only), then main is synced back. Per-PR pre-releases are dropped | The owner wants to check only the release to main, not every PR. One ws preview app cannot follow both per-PR builds and a branch without versionCode going back and forth. A bot-authored PR is one the owner can approve, while agents share the owner's account and are kept off main by CLAUDE.md |
 | 2026-12-12 | Everything written to the repository or GitHub is in English, including the release PR summary; only deliberately localized UI text (`values-ja`, the built-in user script's Japanese labels) is Japanese | Both ws and GuitarMR are public, so anyone reading them should be able to follow along |
+| 2026-12-12 | A collapsed group hides all its tabs, the shown one too (not Chrome's "keep the active tab visible"); its header is highlighted instead and the list scrolls to it | The owner wants a collapsed group to tidy the list away completely. Highlighting the header still tells where the shown page lives |
