@@ -16,7 +16,7 @@ SUMMARY_START = "<!-- summary:start -->"
 SUMMARY_END = "<!-- summary:end -->"
 SUMMARY_PLACEHOLDER = (
     "_Not written yet. The agent whose PR merged writes it here "
-    "(Japanese, 3-6 bullets: what users get, risks, what to check on a device)._"
+    "(English, 3-6 bullets: what users get, risks, what to check on a device)._"
 )
 INTERNAL_PREFIXES = (".github/", "docs/", "scripts/", "app/src/test/", "gradle/", "dotfiles/")
 INTERNAL_FILES = ("build.gradle.kts", "app/build.gradle.kts", "settings.gradle.kts", "gradle.properties")
