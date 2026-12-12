@@ -330,36 +330,38 @@ User scripts are not in SharedPreferences either, since they and their `@require
   | Build | App ID | Name / icon | Use |
   | --- | --- | --- | --- |
   | release | `xyz.amasuda.ws` | ws / blue | Everyday use. Distributed from main as a GitHub Release |
-  | debug | `xyz.amasuda.ws.preview` | ws preview / orange | Checking PRs. Debuggable, so WebView DevTools work |
+  | debug | `xyz.amasuda.ws.preview` | ws preview / orange | Checking what is on `preview-release` (or a single PR). Debuggable, so WebView DevTools work |
 
-- Version: `versionName` = `<ws.versionBase>.<CI run number>` (`ws.versionBase` is in `gradle.properties`), `versionCode` = the run number. Preview builds get `-pr<number>`
+- Version: `versionName` = `<ws.versionBase>.<CI run number>` (`ws.versionBase` is in `gradle.properties`), `versionCode` = the run number. Preview builds get `-preview` (from `preview-release`) or `-pr<number>` (a PR's artifact)
 - Release and preview have separate signing keys. The release key (`WS_KEYSTORE_*`) is in the GitHub Environment `release`, which only `main` can deploy to; the preview key (`WS_PREVIEW_KEYSTORE_*`) is in the repository Secrets. Without a key the debug key is used (it changes every run, so the app cannot be updated in place)
 
 ## Releases and testing on a device
 
 ### Flow
 
+Release train: work lands on `preview-release` through auto-merged PRs, and the owner releases it to `main` in one reviewed PR.
+
 ```
-Open / push a PR ──▶ CI: test, lint, build ──▶ Actions artifact ws-preview
-                                             └─▶ pre-release v0.1.<run>-pr<N> (ws-preview-….apk)
-                                                  │
-                    Termux: scripts/install.sh preview <PR>  /  Obtainium (newest PR)
-                                                  ▼
-                                     ws preview on the device is updated
-Merge to main ─────▶ CI: test, lint, build ──▶ GitHub Release v0.1.<run> (ws-0.1.<run>.apk)
-                                                  │
-                    Termux: scripts/install.sh release
-                                                  ▼
-                                          ws on the device is updated
+Agent PR ──▶ base preview-release ──▶ CI: test, lint, build (required) ──▶ auto-merge (merge commit)
+                                                                              │
+push to preview-release ──▶ CI ──▶ pre-release v0.1.<run>-preview (ws-preview-….apk; newest 5 kept)
+                              │        Termux: scripts/install.sh preview / Obtainium ──▶ ws preview updated
+                              └──▶ standing PR "Release: preview-release → main" (by github-actions[bot]) body regenerated
+                                                                              │ owner approves and merges
+merge to main ──▶ CI ──▶ GitHub Release v0.1.<run> (ws-0.1.<run>.apk) ──▶ Termux: scripts/install.sh release ──▶ ws updated
+                   └──▶ sync-preview-release.yml: fast-forward preview-release to main (or merge main into it through a PR)
 ```
 
-- **A GitHub Release is created only on a push (merge) to main.** Same-repo PRs publish only pre-releases `v<version>-pr<N>` (`publish-preview` job), keeping the newest one per PR; `preview-cleanup.yml` deletes them when the PR closes. Pre-releases are never marked Latest, so `install.sh release` and Obtainium's ws entry ignore them
-- `publish-preview` and `preview-cleanup` have a write token but never check out or run PR code; they only upload the APK `build` produced
-- main is protected by the repository ruleset `main`: changes land only through PRs whose `build` check passed (no bypass, so admins included; no force pushes or deletions), so only reviewed code reaches the `release` environment
-- PR CI keeps `ws-preview` (the preview APK) as an artifact. The release APK is built and signed only in the `release` job on main
+- **Agents open PRs against `preview-release` and turn on auto-merge** (`gh pr merge --auto --merge`); they never push to, approve or merge into `main`. GitHub cannot tell agents from the owner (they use the same account), so this rule lives in CLAUDE.md
+- `preview-release` is protected by the ruleset `preview-release`: no deletion (this also keeps "delete head branches on merge" from deleting it when the release PR merges), no force pushes, and every pushed commit needs a passing `build` check, so auto-merge waits for CI and nothing unchecked is pushed directly
+- Every push to `preview-release` publishes a pre-release `v<version>-preview` (`publish-preview` job), keeping the newest 5. Pre-releases are never marked Latest, so `install.sh release` and Obtainium's ws entry ignore them. PRs no longer publish pre-releases; their APK stays in the `ws-preview` artifact
+- The `release-pr` job (`scripts/release-pr.sh`) keeps one PR "Release: preview-release → main" open, opened by github-actions[bot] so the owner can approve it. `scripts/release_pr_body.py` builds its body from the PRs merged since the last release: grouped into Features / Fixes / Internal with a line from each PR's Summary / What / Why, plus a "Check on a device" list from each PR's "Device check" section and unchecked test items. The summary between the `summary` markers at the top is kept across updates; an agent writes it before the owner merges
+- main is protected by the repository ruleset `main`: changes land only through PRs with a passing `build` check and 1 approval, merge commits only (no bypass, so admins included; no force pushes or deletions), so only reviewed code reaches the `release` environment
+- After main's CI succeeds, `sync-preview-release.yml` fast-forwards `preview-release` to main. If that is not possible (new merges arrived meanwhile, or the push changes workflows, which `GITHUB_TOKEN` may not do), it opens "Sync main into preview-release" with auto-merge; if that cannot merge either, an agent merges it
+- `publish-preview` has a write token but never checks out code; it only uploads the APK `build` produced
 - `workflow_dispatch` runs CI on any branch by hand (artifacts only, no Release)
 - The `release` job fails if the release key is missing or the APK is not signed by the certificate in `WS_RELEASE_CERT_SHA256`, so an APK that cannot update ws is never released. `scripts/verify-apk-cert.sh` does the check, and PR CI runs it on the preview APK too (`WS_PREVIEW_CERT_SHA256`), so a broken check shows up before merge
-- Actions are pinned to commit SHAs, checkouts do not keep the token (`persist-credentials: false`), and the `release` job does not use the Gradle cache, so code from PRs and third parties has fewer ways into the job that holds the release key
+- Actions are pinned to commit SHAs, checkouts that do not push do not keep the token (`persist-credentials: false`), and the `release` job does not use the Gradle cache, so code from PRs and third parties has fewer ways into the job that holds the release key
 
 ### Preparing the device (first time only)
 
@@ -368,12 +370,12 @@ Merge to main ─────▶ CI: test, lint, build ──▶ GitHub Release 
 ### Usage
 
 ```sh
+scripts/install.sh preview      # install the newest preview-release build as ws preview
 scripts/install.sh preview 12   # install the build of PR #12's latest commit as ws preview
-scripts/install.sh preview      # the newest open PR
 scripts/install.sh release      # install the latest GitHub Release as ws
 ```
 
-- preview installs **only when CI succeeded on the PR's latest commit** (never an old build). If CI is running or failed, it prints the URL and stops
+- `preview <PR>` installs **only when CI succeeded on the PR's latest commit** (never an old build). If CI is running or failed, it prints the URL and stops
 - By default the APK is handed to Android's installer (`termux-open`, one tap to confirm). No developer options or adb needed
 - `WS_INSTALLER=adb` installs with adb without confirmation, even when switching PRs lowers versionCode (preview is debuggable, so downgrades are allowed). The normal installer cannot downgrade, so in that case uninstall ws preview and install again
 - PRs from forks cannot use Secrets and get the debug key, so they need one uninstall
@@ -445,7 +447,7 @@ scripts/install.sh release      # install the latest GitHub Release as ws
 
 - [ ] UI tests on a CI emulator (launch, tabs, session restore, shortcuts)
 - [ ] Walk through SETUP-GALAXY.md on a real device (does `termux-open` open the installer?)
-- [ ] Pick and install a PR build from inside ws preview (list the public `v*-pr*` pre-releases; no token needed)
+- [ ] Pick and install a preview build from inside ws preview (list the public `v*-preview` pre-releases; no token needed)
 - [ ] Show "PR #… / commit" inside the preview app
 
 ### Android developer verification in 2027 (sideloading restrictions)
@@ -486,6 +488,7 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 - [x] Move tabs by long-press dragging; pin tabs; per-session tab display (icon and title / title / icon); search tabs (Ctrl+Shift+A)
 - [x] Stars replace sites; GitHub notifications / pulls at the top by default, Claude / Gemini removed
 - [x] Publish PR builds as pre-releases for Obtainium; protect main
+- [x] Release train: PRs auto-merge into `preview-release`, which publishes ws preview; a bot PR with a generated summary releases it to main
 - [x] Separate release and preview signing keys; the release key is only available to main through the `release` environment
 - [x] Register the Secrets (`WS_KEYSTORE_*`); CI on main fails without them
 - [x] English UI by default, Japanese when the device language is Japanese; docs, CLAUDE.md and PRs in English
@@ -555,3 +558,4 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-12-12 | The Vim keys are a built-in user script (`assets/userscripts/vim-keys.user.js`) instead of a script built into the app: installed and on by default, kept in step with the app's copy unless the user installed their own over it, can be turned off or reset but not deleted. Hint labels are made in the script now (replaces the 2026-11-10 decision to make them in Kotlin) | Page keys become something the user can turn off or swap like any user script, and the script needs nothing from the app to make labels. Not deletable, so the start-up sync never has to tell "deleted" from "never installed" |
 | 2026-12-12 | Keep the bridge minimal and Vimium-first: only `WS.setMode` and `WS.run`, and `WS.run` allows exactly the actions the Vim keys use (next / previous / close / reopen / new tab, address bar, search tabs). They need an explicit `@grant` (not implied by having no `@grant`), any script may grant them, and `WS.run` only works within 1.5 s of a key press in the visible tab. The keymap's "Link hints" actions reach the script through a `ws:command` DOM event instead of a `WS.registerCommand` API, and there is no help-text override for the mode display | Tampermonkey-like, but nothing a script can do beyond what the Vim keys need. Limiting by grant instead of by "is built-in" keeps replacing the script possible (a built-in's id can be copied, so it would not be a real boundary anyway). The key-press window keeps a page that got hold of a token from closing tabs on its own. A DOM event needs no new API, and a page firing it only shows hints, which it cannot pick since the script ignores untrusted keys |
 | 2026-12-12 | The mode display is hidden while no script has reported a mode on the page (`BrowserTab.inputMode` is null), and plain keys are only handed to the page from outside the WebView while it is in visual mode | When the Vim keys are off (or excluded on the site) a "VISUAL · f link hints" pill would be wrong, and keys should not be redirected to a page that does not use them |
+| 2026-12-12 | Release train: agents' PRs auto-merge into the long-lived `preview-release`, each merge publishes ws preview as `v<version>-preview`, and github-actions[bot] keeps a "Release: preview-release → main" PR whose body summarizes the merged PRs; the owner approves and merges it (1 approval, merge commits only), then main is synced back. Per-PR pre-releases are dropped | The owner wants to check only the release to main, not every PR. One ws preview app cannot follow both per-PR builds and a branch without versionCode going back and forth. A bot-authored PR is one the owner can approve, while agents share the owner's account and are kept off main by CLAUDE.md |

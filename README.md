@@ -58,12 +58,13 @@ Design, architecture and TODOs are in [docs/PROJECT.md](docs/PROJECT.md).
 
 ## Install
 
-- **ws** (everyday use): every merge to main publishes an APK to [Releases](https://github.com/go-zen-chu/ws/releases)
-- **ws preview** (for checking PRs; installs as a separate app): each PR's build is published as a pre-release `v<version>-pr<N>` (deleted when the PR closes), and is also kept as the `ws-preview` artifact of its CI run
+- **ws** (everyday use): every merge to main (a release of the `preview-release` train) publishes an APK to [Releases](https://github.com/go-zen-chu/ws/releases)
+- **ws preview** (installs as a separate app): every merge into `preview-release` publishes a pre-release `v<version>-preview` (the newest 5 are kept). Each PR's build is also kept as the `ws-preview` artifact of its CI run
 
 No PC needed. Install or update from Termux on the Galaxy (first-time setup: [docs/SETUP-GALAXY.md](docs/SETUP-GALAXY.md)).
 
 ```sh
+scripts/install.sh preview              # the newest preview-release build as ws preview
 scripts/install.sh preview <PR number>   # a PR's build as ws preview
 scripts/install.sh release               # the latest release as ws
 ```
@@ -72,7 +73,7 @@ scripts/install.sh release               # the latest release as ws
 
 An APK signed with a different key cannot be installed over the existing app, and uninstalling deletes your saved stars and sessions.
 The CI runner's debug key changes every run, so register fixed keys in GitHub.
-Release and preview use **separate keys**, so CI for PRs and branches never sees the release key.
+Release and preview use **separate keys**, so CI for PRs and other branches never sees the release key.
 
 ```shell
 keytool -genkeypair -v -keystore ws.jks -alias ws -keyalg RSA -keysize 4096 -validity 10000
