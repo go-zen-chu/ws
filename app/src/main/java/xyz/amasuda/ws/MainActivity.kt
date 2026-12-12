@@ -123,9 +123,9 @@ class MainActivity : Activity() {
     /** What each child of [tabList] shows: a group header or a tab. */
     private var renderedRows = listOf<TabRow>()
 
-    /** The tab being moved by a long-press drag, and whether it has moved yet. */
+    /** The tab, or the id of the group, being moved by a long-press drag. */
     private var dragTab: BrowserTab? = null
-    private var dragMoved = false
+    private var dragGroup: String? = null
 
     /** Name of the session being worked on; null until the tabs are saved as a session. */
     private var sessionName: String? = null
@@ -428,7 +428,7 @@ class MainActivity : Activity() {
                     marginEnd = dp(8)
                 })
             })
-            setOnDragListener(TabDragListener())
+            setOnDragListener(TabDragListener(HoldDrag(ViewConfiguration.get(context).scaledTouchSlop.toFloat())))
         }
 
         address = EditText(this).apply {
@@ -726,8 +726,8 @@ class MainActivity : Activity() {
                 is TabRow.Tab -> tabList.addView(swipeToClose(tabRow(tabs[row.index], row.index), tabs[row.index]))
             }
         }
-        // While a tab is dragged the list follows the finger instead of the active tab.
-        if (dragTab != null) return
+        // While a tab or group is dragged the list follows the finger instead of the active tab.
+        if (dragTab != null || dragGroup != null) return
         tabScroll.post { rowOf(activeIndex)?.let { scrollTabIntoView(it) } }
     }
 
@@ -878,7 +878,10 @@ class MainActivity : Activity() {
         }
     }
 
-    /** A group's header: tap to fold or unfold it, long-press or right-click for the group menu. */
+    /**
+     * A group's header: tap to fold or unfold it, long-press and drag to move the group, long-press and release
+     * (or right-click) for the group menu.
+     */
     private fun groupHeader(group: TabGroup, row: TabRow.Header): View {
         val arrow = if (group.collapsed) "▸" else "▾"
         val iconOnly = tabDisplay == TabDisplay.ICON
@@ -907,7 +910,8 @@ class MainActivity : Activity() {
             tooltipText = "${group.name} · ${tabCount(row.size)}"
             background = rippleBackground()
             setOnClickListener { setGroupCollapsed(group.id, !group.collapsed) }
-            setOnLongClickListener { groupMenu(it, group.id); true }
+            alpha = if (group.id == dragGroup) DRAGGED_TAB_ALPHA else 1f
+            setOnLongClickListener { startGroupDrag(it, group.id) }
             setOnContextClickListener { groupMenu(it, group.id); true }
             layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) }
         }
@@ -988,7 +992,6 @@ class MainActivity : Activity() {
     /** Long-press picks a tab up to move it; releasing it without moving opens its menu instead. */
     private fun startTabDrag(view: View, tab: BrowserTab): Boolean {
         dragTab = tab
-        dragMoved = false
         view.alpha = DRAGGED_TAB_ALPHA
         if (!view.startDragAndDrop(ClipData.newPlainText("", ""), View.DragShadowBuilder(view), null, 0)) {
             dragTab = null
@@ -998,34 +1001,80 @@ class MainActivity : Activity() {
         return true
     }
 
-    /** Shows where the dragged tab would land, drops it there, and scrolls the list at its edges. */
-    private inner class TabDragListener : View.OnDragListener {
-        private var startY = 0f
+    /** Long-press picks a group up by its header to move it; releasing it without moving opens its menu instead. */
+    private fun startGroupDrag(header: View, groupId: String): Boolean {
+        dragGroup = groupId
+        header.alpha = DRAGGED_TAB_ALPHA
+        if (!header.startDragAndDrop(ClipData.newPlainText("", ""), View.DragShadowBuilder(header), null, 0)) {
+            dragGroup = null
+            header.alpha = 1f
+            groupMenu(header, groupId)
+        }
+        return true
+    }
 
+    /**
+     * Shows where the dragged tab or group would land, drops it there, and scrolls the list at its edges.
+     * [hold] tells a drag that moved from a long-press released in place, which opens the menu instead.
+     */
+    private inner class TabDragListener(private val hold: HoldDrag) : View.OnDragListener {
         override fun onDrag(v: View, event: DragEvent): Boolean {
-            val tab = dragTab ?: return false
+            val tab = dragTab
+            val group = dragGroup
+            if (tab == null && group == null) return false
             when (event.action) {
-                DragEvent.ACTION_DRAG_STARTED -> startY = event.y
+                DragEvent.ACTION_DRAG_STARTED -> hold.start(event.y)
                 DragEvent.ACTION_DRAG_LOCATION -> {
-                    if (abs(event.y - startY) > ViewConfiguration.get(this@MainActivity).scaledTouchSlop) dragMoved = true
+                    hold.move(event.y)
                     val edge = dp(TAB_DRAG_EDGE_DP)
                     when {
                         event.y < edge -> tabScroll.scrollBy(0, -dp(TAB_DRAG_SCROLL_DP))
                         event.y > tabScroll.height - edge -> tabScroll.scrollBy(0, dp(TAB_DRAG_SCROLL_DP))
                     }
-                    val target = dropTarget(event.y.toInt() + tabScroll.scrollY)
-                    val effect = target?.takeIf { dragMoved }?.let { TabGroups.effect(tabs.map { t -> t.slot() }, tabs.indexOf(tab), it) }
-                    showDropIndicator(target, effect)
+                    val y = event.y.toInt() + tabScroll.scrollY
+                    when {
+                        !hold.moved -> showDropIndicator(null, null)
+                        tab != null -> {
+                            val target = dropTarget(y)
+                            showDropIndicator(target, target?.let { TabGroups.effect(tabs.map { t -> t.slot() }, tabs.indexOf(tab), it) })
+                        }
+                        group != null -> showGroupDropIndicator(group, groupGap(y))
+                    }
                 }
                 DragEvent.ACTION_DRAG_EXITED -> {
-                    dragMoved = true
+                    hold.leave()
                     showDropIndicator(null, null)
                 }
-                DragEvent.ACTION_DROP -> if (dragMoved) dropTarget(event.y.toInt() + tabScroll.scrollY)?.let { dropTab(tab, it) }
-                DragEvent.ACTION_DRAG_ENDED -> finishTabDrag(tab)
+                DragEvent.ACTION_DROP -> if (hold.moved) {
+                    val y = event.y.toInt() + tabScroll.scrollY
+                    if (tab != null) dropTarget(y)?.let { dropTab(tab, it) }
+                    if (group != null) groupGap(y)?.let { dropGroup(group, it) }
+                }
+                DragEvent.ACTION_DRAG_ENDED -> {
+                    if (tab != null) finishTabDrag(tab, hold.moved)
+                    if (group != null) finishGroupDrag(group, hold.moved)
+                }
             }
             return true
         }
+    }
+
+    /** The gap a dragged group would be dropped into at [y] in the tab list's coordinates, or null until laid out. */
+    private fun groupGap(y: Int): Int? {
+        if (tabList.isLayoutRequested || tabList.childCount != renderedRows.size) return null
+        val spans = List(tabList.childCount) { tabList.getChildAt(it).let { c -> c.top until c.bottom } }
+        return TabGroups.gapAt(renderedRows, spans, y, tabs.size)
+    }
+
+    /** Draws a line where the dragged group lands, or nothing when dropping it at [gap] would not move it. */
+    private fun showGroupDropIndicator(groupId: String, gap: Int?) {
+        val slots = tabs.map { it.slot() }
+        if (gap == null || TabGroups.moveGroup(slots, groupId, gap) == null) {
+            showDropIndicator(null, null)
+            return
+        }
+        val landing = TabGroups.groupGap(slots, groupId, gap)
+        showDropIndicator(if (landing < tabs.size) TabDrop.Before(landing) else TabDrop.End, DropEffect.Move)
     }
 
     /** The drop target at [y] in the tab list's coordinates, or null until the redrawn list is laid out. */
@@ -1109,11 +1158,31 @@ class MainActivity : Activity() {
         if (placed.any { it.group == newGroupId }) groups = groups + TabGroup(newGroupId, newGroupName(), color = GroupColors.next(groups.map { it.color }))
     }
 
-    private fun finishTabDrag(tab: BrowserTab) {
+    /** Moves all the tabs of the dragged group to [gap], keeping their order. */
+    private fun dropGroup(groupId: String, gap: Int) {
+        TabGroups.moveGroup(tabs.map { it.slot() }, groupId, gap)?.let { applyPlacement(it) }
+    }
+
+    /** Ends a group drag: saves a move, or opens the group's menu when the header was released in place. */
+    private fun finishGroupDrag(groupId: String, moved: Boolean) {
+        dragGroup = null
+        showDropIndicator(null, null)
+        renderTabs()
+        if (moved) {
+            persist()
+        } else {
+            tabList.post {
+                val header = tabList.getChildAt(renderedRows.indexOfFirst { it is TabRow.Header && it.group == groupId })
+                header?.let { groupMenu(it, groupId) }
+            }
+        }
+    }
+
+    private fun finishTabDrag(tab: BrowserTab, moved: Boolean) {
         dragTab = null
         showDropIndicator(null, null)
         renderTabs()
-        if (dragMoved) {
+        if (moved) {
             persist()
         } else {
             tabList.post { rowOf(tabs.indexOf(tab))?.let { tabMenu(it, tab) } }

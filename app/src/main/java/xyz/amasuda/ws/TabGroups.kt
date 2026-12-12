@@ -203,6 +203,50 @@ object TabGroups {
         }
     }
 
+    /**
+     * The gap (the index a tab inserted there would get) at [y] for a dragged group, given the rows drawn and the
+     * vertical extent of each: the upper half of a tab means before it, the lower half after it. A header means
+     * before its group, except the lower half of a header with no tab drawn under it, which means after the group.
+     */
+    fun gapAt(rows: List<TabRow>, spans: List<IntRange>, y: Int, count: Int): Int {
+        rows.forEachIndexed { i, row ->
+            val span = spans[i]
+            if (y > span.last) return@forEachIndexed
+            val lowerHalf = (y - span.first).coerceAtLeast(0) >= (span.last - span.first).coerceAtLeast(1) / 2
+            return when (row) {
+                is TabRow.Header -> {
+                    val tabUnder = rows.getOrNull(i + 1) == TabRow.Tab(row.firstIndex, row.group)
+                    if (lowerHalf && !tabUnder) row.firstIndex + row.size else row.firstIndex
+                }
+                is TabRow.Tab -> if (lowerHalf) row.index + 1 else row.index
+            }
+        }
+        return count
+    }
+
+    /**
+     * Where [group] dropped at [gap] lands: never among the pinned tabs, and never inside another group, so a gap
+     * there moves to that group's nearer edge.
+     */
+    fun groupGap(slots: List<TabSlot>, group: String, gap: Int): Int {
+        val at = gap.coerceIn(slots.count { it.pinned }, slots.size)
+        val other = slots.getOrNull(at)?.group?.takeIf { it != group && it == slots.getOrNull(at - 1)?.group } ?: return at
+        val start = slots.indexOfFirst { it.group == other }
+        val end = slots.indexOfLast { it.group == other } + 1
+        return if (at - start <= end - at) start else end
+    }
+
+    /** The arrangement after moving all the tabs of [group] to [gap] (see [groupGap]), or null when nothing changes. */
+    fun moveGroup(slots: List<TabSlot>, group: String, gap: Int): List<Placed>? {
+        val block = slots.indices.filter { slots[it].group == group }
+        if (block.isEmpty()) return null
+        val target = groupGap(slots, group, gap)
+        val rest = slots.indices.filter { slots[it].group != group }
+        val order = rest.toMutableList().apply { addAll(rest.count { it < target }, block) }
+        if (order == slots.indices.toList()) return null
+        return order.map { Placed(it, slots[it].group) }
+    }
+
     /** Takes the tab at [index] out of its group, moving it after the group so the group stays together. */
     fun removeFromGroup(slots: List<TabSlot>, index: Int): List<Placed> {
         val group = slots[index].group ?: return slots.mapIndexed { i, s -> Placed(i, s.group) }
