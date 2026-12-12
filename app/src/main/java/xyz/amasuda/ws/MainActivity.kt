@@ -756,7 +756,7 @@ class MainActivity : Activity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = if (iconOnly) Gravity.CENTER else Gravity.CENTER_VERTICAL
-            minimumHeight = dp(TOUCH_TARGET_DP)
+            minimumHeight = dp(tabRowDp())
             setPadding(dp(if (iconOnly) 0 else 8), 0, dp(if (showClose) 0 else 8), 0)
             val base = GradientDrawable().apply {
                 cornerRadius = dp(4).toFloat()
@@ -783,8 +783,8 @@ class MainActivity : Activity() {
                     textSize = 15f
                     gravity = Gravity.CENTER
                     setTextColor(Palette.MUTED)
-                    minWidth = dp(TOUCH_TARGET_DP)
-                    minHeight = dp(TOUCH_TARGET_DP)
+                    minWidth = dp(tabRowDp())
+                    minHeight = dp(tabRowDp())
                     contentDescription = getString(R.string.close_tab_named, tab.label(home))
                     tooltipText = withShortcut(getString(R.string.close), ShortcutAction.CLOSE_TAB)
                     setOnClickListener { closeTab(tabs.indexOf(tab)) }
@@ -901,7 +901,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = if (iconOnly) Gravity.CENTER else Gravity.CENTER_VERTICAL
             // The whole header toggles the group, so its height is the chevron's touch target.
-            minimumHeight = dp(GROUP_HEADER_MIN_DP)
+            minimumHeight = dp(tabRowDp())
             setPadding(dp(if (iconOnly) 0 else 4), 0, dp(if (iconOnly) 0 else 8), 0)
             val chevron = dp(if (iconOnly) GROUP_CHEVRON_RAIL_DP else GROUP_CHEVRON_DP)
             addView(ImageView(context).apply {
@@ -936,7 +936,7 @@ class MainActivity : Activity() {
             alpha = if (group.id == dragGroup) DRAGGED_TAB_ALPHA else 1f
             setOnLongClickListener { startGroupDrag(it, group.id) }
             setOnContextClickListener { groupMenu(it, group.id); true }
-            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) }
+            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(if (compact) 4 else 2) }
         }
     }
 
@@ -2016,7 +2016,14 @@ class MainActivity : Activity() {
     private fun applyWindowSize() {
         wideOnly.forEach { it.visibility = if (compact) View.GONE else View.VISIBLE }
         applySidebar()
+        renderTabs()
     }
+
+    /**
+     * Height of tab rows and group headers (and the width of their ×). Phones get full touch targets; wide windows
+     * (DeX, used with a mouse or trackpad) get a dense list whose rows still exceed WCAG 2.5.8's 24px minimum.
+     */
+    private fun tabRowDp(): Int = if (compact) TOUCH_TARGET_DP else POINTER_TARGET_DP
 
     private fun applySidebar() {
         val show = prefs.getBoolean(sidebarKey(), !compact)
@@ -3080,6 +3087,9 @@ class MainActivity : Activity() {
 
         /** The smallest size of anything tappable (Android's accessibility guideline). */
         const val TOUCH_TARGET_DP = 48
+
+        /** The tab list's target size on wide windows, where a pointer is the main input (see [tabRowDp]). */
+        const val POINTER_TARGET_DP = 32
         const val ADDRESS_INSET_DP = 6
         const val DRAGGED_TAB_ALPHA = 0.4f
         const val TAB_SWIPE_RED = 0xFFC42B1C.toInt()
@@ -3098,7 +3108,6 @@ class MainActivity : Activity() {
         const val DROP_BOX_FILL_ALPHA = 0x33
         const val GROUP_BADGE_DP = 18
         const val GROUP_DOT_DP = 8
-        const val GROUP_HEADER_MIN_DP = TOUCH_TARGET_DP
         const val GROUP_CHEVRON_DP = 20
         const val GROUP_CHEVRON_RAIL_DP = 16
         const val GROUP_ACCENT_DP = 2
