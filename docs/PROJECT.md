@@ -129,29 +129,61 @@ wide (DeX)                                    compact (phone)
 | Toggle full screen | F11 |
 | Save session | Ctrl+Shift+S |
 | Stars (★ menu) | none |
-| Link hints / open a link in a background tab | none (F / Shift+F on a page, see below) |
+| Link hints / open a link in a background tab | none (F / Shift+F on a page through the Vim keys, see below) |
 | Open Termux | Ctrl+Alt+T |
 | Keyboard shortcuts | none |
 
+### Vim keys (built-in user script)
+
+- Vimium-style single keys on pages come from **"ws Vim keys"**, a user script that ships with ws (`assets/userscripts/vim-keys.user.js`) and is on by default. It runs like any other user script, so it can be turned off, or replaced by installing your own copy under another `@name` and turning this one off. Design: [docs/design/vim-keys-user-script.md](design/vim-keys-user-script.md)
+- Keys only act in visual mode (no text field has the focus), without Ctrl / Alt / Meta. `?` on a page lists them
+
+| Keys | Action |
+| --- | --- |
+| `j` / `k`, `h` / `l` | Scroll down / up, left / right |
+| `d` / `u` | Half a page down / up |
+| `gg` / `G` | Top / bottom |
+| `f` / `F` | Link hints / open the picked link in a background tab |
+| `gi` | Focus the first visible text field |
+| `i` | Insert mode: every key goes to the page until Esc |
+| `/`, `n` / `N` | Find on page (Enter keeps the matches, Shift+Enter goes back, Esc clears), next / previous match |
+| `yy` | Copy the page's URL |
+| `H` / `L` | Back / forward |
+| `r` | Reload |
+| `J` or `gT` / `K` or `gt` | Previous / next tab |
+| `x` / `X` | Close the tab / reopen a closed tab |
+| `t` / `o` / `T` | New tab / address bar / search tabs |
+| `?` | List the keys |
+| Esc | Leave a text field or insert mode, close the help, clear the find matches, cancel hints |
+
+- **Scrolling** moves the scrollable box around the focus or the last click, else the page, else the largest visible scrollable box (apps such as chat UIs scroll an inner box)
+- **Find** draws matches with the CSS Custom Highlight API, so the page's DOM is not changed; it is case-insensitive unless the text has a capital letter
+- **Conflicts with a page's own single-key shortcuts** (GitHub's `j` / `k`, `t`, `?` …): the script only takes the keys it binds, and only in visual mode. `i` lets everything through until Esc; menu ⋮ → "User scripts" → "Turn off Vim keys on <host>" turns the script off on that site for good (kept with `GM_setValue`, the page reloads). github.dev and Codespaces (`*.github.dev`) are excluded by default, since VS Code has its own keys
+- Keys and labels follow the device language (English / Japanese) through `navigator.language`
+- The script reaches the app only through two **`WS.*` APIs**, which a script must name in `@grant` (a script without any `@grant` does not get them, unlike the GM_* APIs); any script may grant them:
+  - `WS.setMode(mode)`: reports visual / insert / hint for the mode display
+  - `WS.run(action)`: the tab commands, limited to exactly the actions its keys need (next / previous / close / reopen / new tab, address bar, search tabs) and only within 1.5 s of a key press in the visible tab
+  - The rest uses the standard APIs: `GM_openInTab` (Shift+F), `GM_setClipboard` / `GM_notification` (`yy`), `GM_getValue` / `GM_setValue` / `GM_registerMenuCommand` (turning it off per site)
+
 ### Input modes
 
-- A page is in one of three modes:
-  - **VISUAL**: keys are ws's commands: `f` link hints, `F` link in a background tab, `i` insert mode
+- A page is in one of three modes, as the Vim keys script reports it:
+  - **VISUAL**: keys are the script's commands (see the table above)
   - **INSERT**: keys go to the page for typing. On while a text field (or an iframe) has the focus, or after `i`; Esc goes back to visual (Esc the page did not use itself also leaves the text field, like Vimium)
   - **HINT**: link hint labels are shown; typing a label picks it, Esc cancels
 - **Mode display**: only while a hardware keyboard is attached (the modes only matter for keys; on a phone with the soft keyboard nothing is shown), a 26dp pill at the bottom right of the page shows a colored dot, the mode and how to switch: VISUAL grey, INSERT blue, HINT in the hint labels' yellow. Hidden on home and not clickable
 - Plugging a keyboard in grows the pill out of the bottom-right corner, and unplugging folds it back (250ms)
 - A keyboard counts when Android lists a non-virtual input device with an alphabetic keyboard (`InputManager`, followed live with `InputDeviceListener`; also checked again on configuration changes). The always-present virtual keyboard and volume / power / pen buttons do not count
 - `i` in visual mode is for sites with their own single-key shortcuts: it lets every key through until Esc
-- The page script decides the mode (HINT while its labels are up) and reports it through `wsHints.mode()`; `BrowserTab.inputMode` keeps it per tab (not saved; a new page starts visual)
+- The script decides the mode (HINT while its labels are up) and reports it through `WS.setMode()`; `BrowserTab.inputMode` keeps it per tab (not saved). A new page starts with no mode, and **without a reported mode the pill is hidden**: the script is off, the site is turned off or excluded, or the page is not http(s). Turning the script off takes effect from the next page load
 
 ### Link hints
 
 - Like Vimium: **F** on a page puts a label on every visible link and control; typing the label clicks it (text fields get the focus instead). **Shift+F** opens the picked link in a background tab
 - Esc, scrolling, a click or a key outside the labels cancels; Backspace takes back the last letter
-- F is only caught when the focus is not in a text field (input, textarea, contenteditable), so typing is never stolen. This is the one exception to "shortcuts need a modifier": the page's script decides, not the keymap
+- F is only caught when the focus is not in a text field (input, textarea, contenteditable), so typing is never stolen. This is the one exception to "shortcuts need a modifier": the page's script decides, not the keymap. The script ignores key events the page makes up (`isTrusted`)
 - Labels use Vimium's characters `sadfjklewcmpgh` and none is a prefix of another, so a hint fires as soon as it is typed
-- When the WebView does not have the focus (e.g. after a toolbar button), F and Shift+F start the hints from the app. The keymap also has "Link hints" actions (no default) for starting them from anywhere
+- When the WebView does not have the focus (e.g. after a toolbar button) and no text field has it, a printable key without Ctrl / Alt / Meta is handed to the WebView while the page is in visual mode, so all the Vim keys work from there. The keymap also has "Link hints" actions (no default) for starting them from anywhere: the app fires a `ws:command` event on the page (`hints` / `hints-new-tab`), and a toast says so if no script handled it
 - Links inside iframes are not labeled
 
 ### Settings export / import
@@ -163,11 +195,13 @@ wide (DeX)                                    compact (phone)
 
 - ws runs **user scripts** (Greasemonkey / Tampermonkey `.user.js` files) natively, without an extension
 - **Install**: open a link to a `*.user.js` file (e.g. Greasy Fork's install button, or type its URL in the address bar), or menu ⋮ → "User scripts" → "Install from URL…" / "Install from file…". ws downloads the script with its `@require` and `@resource` files and shows its name, version, pages it runs on, permissions and `@connect` hosts before installing. Installing a script with the same `@name` and `@namespace` again updates it, keeping its on / off state, allowed hosts and stored values
-- **Manage** (menu ⋮ → "User scripts" → "Manage user scripts…"): each script shows whether it is off or running on the current page; pick one to turn it on / off, see its details, check for an update (from `@downloadURL`, else where it was installed from) or delete it (with its values). "Find scripts on Greasy Fork" opens greasyfork.org
+- **Manage** (menu ⋮ → "User scripts" → "Manage user scripts…"): each script shows whether it is built in, off or running on the current page; pick one to turn it on / off, see its details, check for an update (from `@downloadURL`, else where it was installed from) or delete it (with its values). "Find scripts on Greasy Fork" opens greasyfork.org
+- **Built-in scripts** (`assets/userscripts`, now only the Vim keys): installed and turned on at the first start, also for people updating from a version without them. Each start brings them up to the app's copy when it changed, keeping on / off and stored values (a script turned off stays off). They cannot be deleted or checked for updates; "Reset to default" puts the app's copy back. Installing a script with the same `@name` and `@namespace` over a built-in one makes it the user's: the app leaves it alone until it is reset
+- `GM_openInTab` in the background shows the "Opened in a background tab" toast
 - **Where it runs**: `@match` (Chrome match patterns), `@include` / `@exclude` (globs or `/regex/`) and `@exclude-match`, on http(s) pages only. Without `@match` or `@include` it runs everywhere, like Greasemonkey. Top frame only (no iframes). It runs once per document, like Tampermonkey: SPA navigations (`pushState`) do not run it again
 - **When**: `@run-at document-start` and `document-end` run at `onPageCommitVisible` (`document-end` waits for DOMContentLoaded if the page is still loading); `document-idle` (the default) runs at `onPageFinished`. A WebView cannot run code before the page's own scripts, so `document-start` runs later than in Tampermonkey
 - **APIs**: `GM_info`, `unsafeWindow`, `GM_getValue` / `GM_setValue` / `GM_deleteValue` / `GM_listValues`, `GM_addStyle`, `GM_addElement`, `GM_xmlhttpRequest`, `GM_openInTab`, `GM_setClipboard`, `GM_notification` (a toast), `GM_registerMenuCommand` / `GM_unregisterMenuCommand` (in menu ⋮ → "User scripts" while the page is open), `GM_getResourceText` / `GM_getResourceURL`, `GM_log`, and the promise-based `GM.*` versions. Not supported: `GM_addValueChangeListener`, `GM_download`, `GM_cookie`, `GM_getTab(s)` and `FormData` / `Blob` request bodies
-- **Permissions**: privileged APIs (values, requests, tabs, clipboard, notifications, menu commands) need a matching `@grant`; `@grant none` gets none, and a script without any `@grant` gets them all (Greasemonkey 3 behavior). `GM_xmlhttpRequest` sends the WebView's cookies (unless `anonymous`) and may reach the page's own host and the hosts in `@connect` (`*`, `self`, a domain and its subdomains); for any other host ws asks once ("Allow" remembers it for that script). Redirects are checked the same way
+- **Permissions**: privileged APIs (values, requests, tabs, clipboard, notifications, menu commands) need a matching `@grant`; `@grant none` gets none, and a script without any `@grant` gets them all (Greasemonkey 3 behavior) except ws's own `WS.*`, which must always be named. `GM_xmlhttpRequest` sends the WebView's cookies (unless `anonymous`) and may reach the page's own host and the hosts in `@connect` (`*`, `self`, a domain and its subdomains); for any other host ws asks once ("Allow" remembers it for that script). Redirects are checked the same way
 
 ### About
 
@@ -242,14 +276,16 @@ wide (DeX)                                    compact (phone)
 | `TabSwipe.kt` | `TabSwipe`: decides when a drag on a tab row swipes it left and when releasing closes the tab |
 | `PullToRefresh.kt` | `PullToRefresh` (injected script that says whether a touch may pull) and `PullGesture` (decides when a pull reloads) |
 | `HardwareKeyboard.kt` | `HardwareKeyboard` (is a hardware keyboard attached, from the input devices) and `KeyboardWatcher` (follows keyboards being plugged in and out) |
-| `LinkHints.kt` | `InputMode` (visual / insert / hint) and `LinkHints`: the injected script for F / Shift+F link hints and the modes, and the label generator it calls through `wsHints` |
+| `InputMode.kt` | `InputMode` (visual / insert / hint), as the Vim keys script reports it |
+| `BuiltinScripts.kt` | `BuiltinScripts`: installs the scripts shipped in `assets/userscripts`, keeps them in step with the app, resets them |
+| `assets/userscripts/vim-keys.user.js` | The built-in Vim keys user script (link hints, scrolling, find, tab keys, modes) |
 | `SettingsBackup.kt` | `SettingsBackup`: the exported settings file (shortcuts and stars) and its validation |
 | `History.kt` | `History`: the back / forward lists shown on long-pressing ← / → |
 | `ZoomGestures.kt` | `PinchSteps` (pinch → text size steps) and `WheelZoom` (Ctrl + wheel → steps) |
-| `UserScript.kt` | `UserScriptMeta` (the `==UserScript==` block), `RunAt`, `GmApi` (grants), `UrlPatterns` (`@match` / `@include`), `UserScript` (an installed script with its requires and resources, `@connect` checks) |
+| `UserScript.kt` | `UserScriptMeta` (the `==UserScript==` block), `RunAt`, `GmApi` (grants, including the explicit-only `WS.*`), `UrlPatterns` (`@match` / `@include`), `UserScript` (an installed script with its requires and resources, `@connect` checks) |
 | `UserScriptStore.kt` | `UserScriptRepository`, `UserScriptStore` (scripts and values as files) and `UserScriptInstaller` (downloads a script with its `@require` / `@resource`) |
 | `UserScriptHttp.kt` | `HttpFetcher` / `UrlConnectionFetcher` (requests outside the page, with the WebView's cookies through `CookieJar`), `XhrRequest` (a `GM_xmlhttpRequest` call and its answer) |
-| `UserScriptBridge.kt` | `UserScriptBridge` (one tab's scripts: what to inject per document, the `wsUserScripts` interface and its checks), `UserScriptHost` (what it needs from the app), `UserScriptRuntime` (the injected GM_* APIs) |
+| `UserScriptBridge.kt` | `UserScriptBridge` (one tab's scripts: what to inject per document, the `wsUserScripts` interface and its checks, `WS.run`'s allowed actions), `UserScriptHost` (what it needs from the app), `UserScriptRuntime` (the injected GM_* and `WS.*` APIs) |
 | `Web.kt` | `UrlInput` (address bar input → URL), `UserAgent` (desktop UA), `LinkClicks` (Ctrl+click / middle-click), `PageFixes` (per-site CSS fixes), constants |
 | `Ui.kt` | Colors and `dp()`, `SidebarWidth` (sidebar width range and which bound a width has reached) |
 | `res/values/strings.xml` / `res/values-ja/strings.xml` | UI text in English (default) / Japanese |
@@ -269,17 +305,18 @@ wide (DeX)                                    compact (phone)
 Favicons are not in SharedPreferences: they are PNGs in `cacheDir/favicons/` (one per host), which Android may clear at any time; they come back on the next visit.
 Page snapshots are JPEGs in `cacheDir/snapshots/`, named by the SHA-256 of the URL; the file time is the capture time.
 
-User scripts are not in SharedPreferences either, since they and their `@require`s can be large: `filesDir/userscripts/<id>.json` holds a script (`{"format": "ws-userscript", "version": 1, "source", "requires": [code…], "resources": {name: {"url", "mimeType", "base64"}}, "sourceUrl", "enabled", "approvedHosts", "installedAt", "updatedAt"}`) and `<id>.values.json` its `GM_setValue` values. The id is a name-based UUID of `@namespace` + `@name`. Files are written to a `.tmp` and renamed.
+User scripts are not in SharedPreferences either, since they and their `@require`s can be large: `filesDir/userscripts/<id>.json` holds a script (`{"format": "ws-userscript", "version": 1, "source", "requires": [code…], "resources": {name: {"url", "mimeType", "base64"}}, "sourceUrl", "enabled", "approvedHosts", "installedAt", "updatedAt", "builtin"}`; `builtin` is missing in older files and then false) and `<id>.values.json` its `GM_setValue` values. The id is a name-based UUID of `@namespace` + `@name`. Files are written to a `.tmp` and renamed.
 
 ### Main flows
 
 - **Tabs**: `tabs`, `activeIndex` and `groups`. New tabs go through `insertTab` (keeps pinned tabs first and groups together, shifts `activeIndex`) and reordering through `reorderTabs` (keeps the same tab active); group changes from `TabGroups` come back as a list of `Placed` that `applyPlacement` applies. The tab list is drawn from `TabGroups.rows` (headers and tabs), and `renderedRows` maps each child view back to its row. Dragging uses the framework's drag and drop: the tab's long-press starts it, `TabDragListener` on the list's scroll view shows the drop indicator from `TabGroups.dropAt` on each location event (skipped until the redrawn list is laid out) and moves the tab on `ACTION_DROP`. A tab's WebView is created the first time it is shown. Hidden tabs are `GONE` to keep their state. `target=_blank` / `window.open` become new tabs in `onCreateWindow`
 - **Auto-save**: `persist()` → `SessionStore.saveCurrent()` on `doUpdateVisitedHistory` (catches SPA pushState too), title changes, tab operations and `onStop`
-- **Shortcuts**: `dispatchKeyEvent` → `KeyBinding.of(event)` → `Keymap.actionFor()` → `perform(action)`, before the WebView sees the key. While the settings dialog is open keys go to the dialog, so nothing fires
+- **Shortcuts**: `dispatchKeyEvent` → `KeyBinding.of(event)` → `Keymap.actionFor()` → `perform(action)`, before the WebView sees the key, so they work whether the Vim keys script is on or off. Otherwise `forwardToPage` hands a plain printable key to the WebView when the focus is outside it (see Link hints), and everything else goes to the focused view. While the settings dialog is open keys go to the dialog, so nothing fires
 - **Window size**: `configChanges` prevents recreation; `onConfigurationChanged` reruns `applyWindowSize()` (compact / wide) and `applyFullscreen()`
-- **Page injection**: on `onPageFinished` and `doUpdateVisitedHistory` (SPA navigation), `evaluateJavascript` runs `LinkClicks.SCRIPT`, `PullToRefresh.SCRIPT`, `LinkHints.SCRIPT` and `PageFixes.scriptFor(url)`. They do nothing the second time on the same page (checked with `window.__wsLinkClicks`, `window.__wsPull`, `window.__wsHints` and `<style id="ws-page-fixes">`)
+- **Page injection**: on `onPageFinished` and `doUpdateVisitedHistory` (SPA navigation), `evaluateJavascript` runs `LinkClicks.SCRIPT`, `PullToRefresh.SCRIPT` and `PageFixes.scriptFor(url)`. They do nothing the second time on the same page (checked with `window.__wsLinkClicks`, `window.__wsPull` and `<style id="ws-page-fixes">`)
 - **User scripts**: each WebView gets a `UserScriptBridge` (`BrowserTab.userScripts`) as the `wsUserScripts` interface. `onPageStarted` calls `newPage()`, which revokes the previous document's tokens, menu commands and requests. `onPageCommitVisible` / `onPageFinished` ask it for `injections(url, phases)`: the enabled scripts for that URL and `@run-at` that have not run on this document, each wrapped by `UserScriptRuntime` with a fresh random token. Every bridge call carries the token and is checked against the script's grants (and `@connect`), since WebView has no isolated world and the page can see the interface too. `GM_xmlhttpRequest` runs on a 4-thread pool through `UrlConnectionFetcher` (redirects followed by hand so each hop is checked) and answers through `window.__wsGMxhr[id]`; menu commands are called through `window.__wsGMmenu[scriptId]`. Links to `*.user.js` are caught in `shouldOverrideUrlLoading` and `navigate()`
-- **Link hints**: the script's capture-phase `keydown` listener starts hint mode, gets labels synchronously from `HintBridge.labels()` and draws them in a closed shadow root (so page CSS does not touch them). Shift+F hands the URL to `HintBridge.openInNewTab()`, which only accepts http(s) URLs from the visible tab within 1.5 s of a key press
+- **Built-in scripts**: `onCreate` reads `assets/userscripts/*.user.js` and `BuiltinScripts.sync()` installs or updates them in `UserScriptStore` before the session is restored
+- **Vim keys**: the built-in script (`@run-at document-start`) adds a capture-phase `keydown` listener on `window`, draws hints, the find bar and the help in closed shadow roots (so page CSS does not touch them) and reports the mode through `WS.setMode` → `UserScriptBridge.setMode` → `TabScriptHost.setMode` → `BrowserTab.inputMode` and the pill. Tab keys call `WS.run` → `UserScriptBridge.run`, which checks the grant and the allowed actions, then `TabScriptHost.isUserTyping()` (visible tab, key pressed within 1.5 s) before `perform(action)`
 - **Sidebar**: `body` (a FrameLayout) stacks the content, the scrim (compact only) and the sidebar. On wide the content's left margin is the sidebar width. The margin is applied by reassigning the LayoutParams (only mutating `marginStart` is not re-resolved after the first layout, which left a blank strip when the sidebar was hidden)
 - **Renderer crash**: `onRenderProcessGone` destroys that tab's WebView and recreates it when the tab is shown again
 - **Page snapshots**: `onStop` → `saveSnapshot()` draws the shown WebView (shifted by its scroll position) into a bitmap that `PageSnapshotStore` writes on a background thread. When `activate` creates a WebView, `coverWithSnapshot` puts the stored picture in an `ImageView` above it (`BrowserTab.snapshot`); `onPageFinished` → `postVisualStateCallback` removes it once the new page is drawn
@@ -363,8 +400,10 @@ scripts/install.sh release      # install the latest GitHub Release as ws
 - [ ] Do favicons show up for GitHub and github.dev (WebView sends `onReceivedIcon`)?
 - [ ] Does a DeX touchpad pinch arrive as a two-finger touch or as Ctrl + wheel, and does either change the text size? Is one step per 25% comfortable?
 - [ ] Pull to refresh: does it reload on GitHub, and never while scrolling back up in github.dev's editor or file tree, or inner lists?
-- [ ] Link hints: do F / Shift+F work on GitHub and github.dev without stealing typing in the editor, search boxes and comment fields? Are labels placed well and not hidden behind sticky headers?
-- [ ] Input modes: does the indicator follow focus changes (address bar, github.dev editor, iframes)? Does taking `i` clash with GitHub's `g i`?
+- [ ] Link hints: do F / Shift+F work on GitHub without stealing typing in search boxes and comment fields? Are labels placed well and not hidden behind sticky headers?
+- [ ] Input modes: does the indicator follow focus changes (address bar, iframes)? Does taking `i` clash with GitHub's `g i`?
+- [ ] Vim keys: do all keys work on the phone with a Bluetooth keyboard, on DeX and on a Quest? Does a key typed while a toolbar button has the focus reach the page (`forwardToPage`)? Does `j` / `k` scroll the right box on GitHub, Claude and Gmail? Does find (`/`) highlight in the WebView version on the device? Is Esc delivered to the page (not turned into Back) on each device?
+- [ ] Vim keys migration: after updating from a release without it, is "ws Vim keys" installed and on? Does turning it off survive an app update, and does "Reset to default" work?
 - [ ] Mode display: does it appear / disappear with the animation when a Bluetooth keyboard connects / disconnects, on the phone, on DeX (including the DeX keyboard cover or a PC keyboard with DeX for PC) and on a Quest? Does any keyboard-less setup still show it (a device that lists a built-in or receiver as an alphabetic keyboard)?
 - [ ] Settings export / import: does the file picker save to and open from Downloads / Drive?
 - [ ] User scripts: does installing from Greasy Fork and from raw GitHub links work? Do popular scripts (e.g. ones using `GM_xmlhttpRequest`, `@require` jQuery, menu commands) behave as in Tampermonkey? Is `document-start` early enough for the scripts that use it?
@@ -427,6 +466,8 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 - [ ] Split tab management, sidebar and dialogs out of `MainActivity` as it grows
 
 ### Done
+
+- [x] The Vimium-style keys moved into a built-in user script ("ws Vim keys", on by default, can be turned off or reset), with scrolling, find, history, copy URL and tab keys added; it reaches the app through two explicitly granted `WS.*` APIs
 
 - [x] The mode display (VISUAL / INSERT / HINT) shows only while a hardware keyboard is attached, with an animation when it is plugged in or out
 - [x] Swipe a tab to the left to close it, over a red trash that lights up once releasing closes it
@@ -511,3 +552,6 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-12-08 | Show the mode display only while a hardware keyboard is attached (non-virtual alphabetic `InputDevice`s, followed live), as a pill with a colored dot that grows out of / folds into the corner; link hints report a HINT mode. A touch "dash panel" for keyboard-only actions was mocked up and dropped | Without a keyboard the modes and their key help mean nothing and only cover the page; a phone should show the soft keyboard only for typing, so touch users need no keyboard commands. Asking `InputManager` instead of `Configuration.keyboard` lets the listener drive the animation and ignores the virtual keyboard |
 | 2026-12-10 | Groups get a color automatically (the first one no other group has, then the least used) and can be recolored from the header's menu; the color shows as a dot on the header and a thin bar on the group's tabs. Auto re-picks a color rather than being a stored mode | Neighboring groups should differ at a glance without any setup. Marks instead of colored backgrounds keep the light text readable on every color. A stored "auto" mode would need re-coloring rules on every change, while re-picking once gives the same result with no extra state |
 | 2026-12-10 | Close a tab by swiping it left over a red trash; it closes only once the trash is fully shown and the swipe is released, and pinned tabs are not swiped | Swipe to dismiss is the familiar mobile gesture and spares hitting the small ×. Showing the trash first and closing on release gives a chance to back out; deciding by the first move's direction keeps vertical scrolling and long-press dragging as they were |
+| 2026-12-12 | The Vim keys are a built-in user script (`assets/userscripts/vim-keys.user.js`) instead of a script built into the app: installed and on by default, kept in step with the app's copy unless the user installed their own over it, can be turned off or reset but not deleted. Hint labels are made in the script now (replaces the 2026-11-10 decision to make them in Kotlin) | Page keys become something the user can turn off or swap like any user script, and the script needs nothing from the app to make labels. Not deletable, so the start-up sync never has to tell "deleted" from "never installed" |
+| 2026-12-12 | Keep the bridge minimal and Vimium-first: only `WS.setMode` and `WS.run`, and `WS.run` allows exactly the actions the Vim keys use (next / previous / close / reopen / new tab, address bar, search tabs). They need an explicit `@grant` (not implied by having no `@grant`), any script may grant them, and `WS.run` only works within 1.5 s of a key press in the visible tab. The keymap's "Link hints" actions reach the script through a `ws:command` DOM event instead of a `WS.registerCommand` API, and there is no help-text override for the mode display | Tampermonkey-like, but nothing a script can do beyond what the Vim keys need. Limiting by grant instead of by "is built-in" keeps replacing the script possible (a built-in's id can be copied, so it would not be a real boundary anyway). The key-press window keeps a page that got hold of a token from closing tabs on its own. A DOM event needs no new API, and a page firing it only shows hints, which it cannot pick since the script ignores untrusted keys |
+| 2026-12-12 | The mode display is hidden while no script has reported a mode on the page (`BrowserTab.inputMode` is null), and plain keys are only handed to the page from outside the WebView while it is in visual mode | When the Vim keys are off (or excluded on the site) a "VISUAL · f link hints" pill would be wrong, and keys should not be redirected to a page that does not use them |

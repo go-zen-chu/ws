@@ -92,7 +92,6 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import kotlin.math.abs
-import org.json.JSONArray
 
 class MainActivity : Activity() {
 
@@ -105,6 +104,7 @@ class MainActivity : Activity() {
     private lateinit var snapshotStore: PageSnapshotStore
     private lateinit var keymap: Keymap
     private lateinit var userScriptStore: UserScriptStore
+    private lateinit var builtinScripts: BuiltinScripts
     private lateinit var userScriptInstaller: UserScriptInstaller
     private lateinit var keyboardWatcher: KeyboardWatcher
     private lateinit var httpFetcher: HttpFetcher
@@ -196,6 +196,8 @@ class MainActivity : Activity() {
         httpFetcher = UrlConnectionFetcher(WebViewCookieJar()) { userAgent() ?: webViewUserAgent }
         userScriptStore = UserScriptStore(File(filesDir, USER_SCRIPT_DIR))
         userScriptInstaller = UserScriptInstaller(httpFetcher)
+        builtinScripts = BuiltinScripts(userScriptStore, bundledUserScripts())
+        builtinScripts.sync()
         desktopMode = prefs.getBoolean(KEY_DESKTOP, true)
         fullscreen = prefs.getBoolean(KEY_FULLSCREEN, true)
         keyboardWatcher = KeyboardWatcher(this, ::onKeyboardChanged)
@@ -297,27 +299,25 @@ class MainActivity : Activity() {
                 perform(action)
                 return true
             }
-            if (showHintsOutsidePage(binding)) return true
+            if (forwardToPage(event)) return true
         }
         return super.dispatchKeyEvent(event)
     }
 
     /**
-     * F is caught by the page's script, which only sees keys while the WebView has focus. When the focus is
-     * elsewhere (a toolbar button, nothing at all) and not in a text field, start the hints from here instead.
+     * Plain keys are the Vim keys script's commands, but the page only sees keys while the WebView has focus.
+     * When the focus is elsewhere (a toolbar button, nothing at all) and not in a text field, hand a printable
+     * key to the page, as long as its script is in visual mode (so nothing happens when the script is off).
      */
-    private fun showHintsOutsidePage(binding: KeyBinding): Boolean {
-        val newTab = when (binding) {
-            KeyBinding(KeyEvent.KEYCODE_F) -> false
-            KeyBinding(KeyEvent.KEYCODE_F, KeyBinding.SHIFT) -> true
-            else -> return false
-        }
+    private fun forwardToPage(event: KeyEvent): Boolean {
+        if (event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) return false
+        if (!event.isPrintingKey || event.keyCode == KeyEvent.KEYCODE_SPACE) return false
         val tab = activeTab ?: return false
         val wv = tab.webView ?: return false
         val focus = currentFocus
         if (tab.inputMode != InputMode.VISUAL || focus === wv || focus is EditText || wv.visibility != View.VISIBLE) return false
-        showLinkHints(newTab)
-        return true
+        wv.requestFocus()
+        return wv.dispatchKeyEvent(event)
     }
 
     /**
@@ -326,11 +326,12 @@ class MainActivity : Activity() {
      */
     private fun updateModeIndicator() {
         val tab = activeTab
-        if (!keyboardWatcher.connected || tab == null || tab.isHome) {
+        val mode = tab?.inputMode
+        if (!keyboardWatcher.connected || tab == null || tab.isHome || mode == null) {
             modeIndicator.visibility = View.GONE
             return
         }
-        val style = ModeStyle.of(tab.inputMode)
+        val style = ModeStyle.of(mode)
         val label = getString(style.name)
         modeText.text = SpannableString("$label  ${getString(style.help)}").apply {
             setSpan(StyleSpan(Typeface.BOLD), 0, label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -363,11 +364,23 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * Asks the page's scripts for link hints with a `ws:command` event (the Vim keys script listens for it), for
+     * the keyboard shortcuts that work even outside the page. A script that handles it cancels the event.
+     */
     private fun showLinkHints(newTab: Boolean) {
         val wv = activeTab?.webView ?: return
         wv.requestFocus()
-        wv.evaluateJavascript(LinkHints.showScript(newTab), null)
+        val command = if (newTab) "hints-new-tab" else "hints"
+        wv.evaluateJavascript("!window.dispatchEvent(new CustomEvent('ws:command',{detail:'$command',cancelable:true}))") { handled ->
+            if (handled != "true") toast(getString(R.string.no_link_hints))
+        }
     }
+
+    /** The user scripts that come with the app, from `assets/userscripts`. */
+    private fun bundledUserScripts(): List<String> =
+        assets.list(BUILTIN_SCRIPT_DIR).orEmpty().filter { it.endsWith(".user.js") }.sorted()
+            .map { name -> assets.open("$BUILTIN_SCRIPT_DIR/$name").bufferedReader().use { it.readText() } }
 
     // ---- Layout ---------------------------------------------------------------------------
 
@@ -1494,7 +1507,6 @@ class MainActivity : Activity() {
         wv.setOnCreateContextMenuListener { menu, _, _ -> linkMenu(menu, wv) }
         wv.addJavascriptInterface(LinkBridge(tab), LinkClicks.INTERFACE)
         wv.addJavascriptInterface(PullBridge(tab), PullToRefresh.INTERFACE)
-        wv.addJavascriptInterface(HintBridge(tab), LinkHints.INTERFACE)
         val scripts = UserScriptBridge(userScriptStore, httpFetcher, TabScriptHost(tab, wv), mainExecutor, io, appVersion)
         wv.addJavascriptInterface(scripts, UserScriptBridge.INTERFACE)
         tab.userScripts = scripts
@@ -1532,7 +1544,7 @@ class MainActivity : Activity() {
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             if (url != null) tab.url = url
-            tab.inputMode = InputMode.VISUAL
+            tab.inputMode = null
             tab.userScripts?.newPage()
             if (tab === activeTab) {
                 updateAddress()
@@ -1638,7 +1650,6 @@ class MainActivity : Activity() {
     private fun applyPageFixes(view: WebView, url: String?) {
         view.evaluateJavascript(LinkClicks.SCRIPT, null)
         view.evaluateJavascript(PullToRefresh.SCRIPT, null)
-        view.evaluateJavascript(LinkHints.SCRIPT, null)
         PageFixes.scriptFor(url)?.let { view.evaluateJavascript(it, null) }
     }
 
@@ -1656,6 +1667,7 @@ class MainActivity : Activity() {
                 insertTab(at, BrowserTab(url, url, tab.textZoom, group = tab.group))
                 renderTabs()
                 persist()
+                toast(getString(R.string.opened_in_background))
             } else {
                 newTab(url, index = at, textZoom = tab.textZoom, group = tab.group)
             }
@@ -1680,6 +1692,17 @@ class MainActivity : Activity() {
         override fun runInPage(js: String) {
             if (tab.webView === wv) wv.evaluateJavascript(js, null)
         }
+
+        override fun setMode(mode: InputMode) {
+            if (tab.webView !== wv) return
+            tab.inputMode = mode
+            if (tab === activeTab) updateModeIndicator()
+        }
+
+        override fun isUserTyping(): Boolean =
+            tab === activeTab && tab.webView === wv && SystemClock.uptimeMillis() - lastKeyPress <= LINK_CLICK_WINDOW_MS
+
+        override fun perform(action: ShortcutAction) = this@MainActivity.perform(action)
     }
 
     /** Receives Ctrl+click / middle-click on links from [LinkClicks.SCRIPT]. */
@@ -1697,33 +1720,6 @@ class MainActivity : Activity() {
                     backgroundTab(url!!)
                     toast(getString(R.string.opened_in_background))
                 }
-            }
-        }
-    }
-
-    /** Gives [LinkHints.SCRIPT] its labels, opens the links picked with Shift+F and follows the page's input mode. */
-    private inner class HintBridge(private val tab: BrowserTab) {
-        @JavascriptInterface
-        fun labels(count: Int): String = JSONArray(LinkHints.labels(count)).toString()
-
-        @JavascriptInterface
-        fun mode(name: String?) {
-            val mode = InputMode.of(name)
-            webArea.post {
-                tab.inputMode = mode
-                if (tab === activeTab) updateModeIndicator()
-            }
-        }
-
-        @JavascriptInterface
-        fun openInNewTab(url: String?) {
-            if (!LinkClicks.isOpenable(url)) return
-            webArea.post {
-                // Ignore calls a page makes on its own, without a key press in the tab being looked at.
-                if (tab !== activeTab || SystemClock.uptimeMillis() - lastKeyPress > LINK_CLICK_WINDOW_MS) return@post
-                lastKeyPress = 0L
-                backgroundTab(url!!)
-                toast(getString(R.string.opened_in_background))
             }
         }
     }
@@ -2549,7 +2545,9 @@ class MainActivity : Activity() {
                 script.meta.runsOn(pageUrl) -> getString(R.string.user_script_here)
                 else -> null
             }
-            listOfNotNull("${script.meta.name} ${script.meta.version}".trim(), state).joinToString("\n")
+            val builtin = getString(R.string.user_script_builtin).takeIf { script.builtin }
+            listOfNotNull("${script.meta.name} ${script.meta.version}".trim(), listOfNotNull(builtin, state).joinToString(" · ").ifEmpty { null })
+                .joinToString("\n")
         }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle(getString(R.string.user_scripts))
@@ -2562,20 +2560,28 @@ class MainActivity : Activity() {
             .show()
     }
 
+    /** A built-in script can be turned off or reset but not deleted; it is updated with the app, not from the web. */
     private fun userScriptActions(script: UserScript) {
-        val actions = listOf<Pair<String, () -> Unit>>(
+        val actions = listOfNotNull<Pair<String, () -> Unit>>(
             getString(if (script.enabled) R.string.disable else R.string.enable) to {
                 userScriptStore.setEnabled(script.id, !script.enabled)
                 manageUserScripts()
             },
             getString(R.string.details) to { userScriptDetails(script) },
-            getString(R.string.check_for_update) to { updateUserScript(script) },
-            getString(R.string.delete) to {
+            (getString(R.string.check_for_update) to { updateUserScript(script) }).takeUnless { script.builtin },
+            (getString(R.string.reset_user_script) to {
+                confirm(getString(R.string.reset_user_script_confirm, script.meta.name)) {
+                    builtinScripts.reset(script.id)
+                    toast(getString(R.string.user_script_reset, script.meta.name))
+                    manageUserScripts()
+                }
+            }).takeIf { builtinScripts.isBundled(script.id) },
+            (getString(R.string.delete) to {
                 confirm(getString(R.string.delete_user_script_confirm, script.meta.name)) {
                     userScriptStore.delete(script.id)
                     manageUserScripts()
                 }
-            },
+            }).takeUnless { script.builtin },
         )
         AlertDialog.Builder(this)
             .setTitle(script.meta.name)
@@ -2601,7 +2607,7 @@ class MainActivity : Activity() {
             getString(R.string.user_script_version, m.version.ifBlank { "-" })
         }
         val runsOn = (m.matches + m.includes).ifEmpty { listOf(getString(R.string.user_script_everywhere)) }
-        val grants = m.grants.ifEmpty { GmApi.entries.map { it.grantNames.first() } }
+        val grants = m.grants.ifEmpty { GmApi.entries.filterNot { it.explicitOnly }.map { it.grantNames.first() } }
         return listOfNotNull(
             m.description.takeIf { it.isNotBlank() },
             version,
@@ -2954,6 +2960,7 @@ class MainActivity : Activity() {
         const val REQUEST_INSTALL_SCRIPT = 4
         const val MAX_SCRIPT_BYTES = 8 shl 20
         const val USER_SCRIPT_DIR = "userscripts"
+        const val BUILTIN_SCRIPT_DIR = "userscripts"
         const val IO_THREADS = 4
         val EARLY_RUN_AT = setOf(RunAt.DOCUMENT_START, RunAt.DOCUMENT_END)
         const val MAX_SETTINGS_BYTES = 1 shl 20

@@ -19,8 +19,11 @@ class BrowserTab(
     /** The page's last snapshot, covering [webView] while it loads again after the app or its renderer was ended. */
     var snapshot: View? = null
 
-    /** The page's input mode as its script last reported it; not saved, since every page starts visual. */
-    var inputMode: InputMode = InputMode.VISUAL
+    /**
+     * The page's input mode as a script (the Vim keys) last reported it, or null when none has on this page,
+     * e.g. when the script is off there. Not saved.
+     */
+    var inputMode: InputMode? = null
 
     /** A tab with nothing loaded shows the home screen. */
     val isHome: Boolean get() = webView == null && url.isBlank()

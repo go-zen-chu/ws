@@ -26,6 +26,15 @@ interface UserScriptHost {
 
     /** Runs JavaScript in the tab's page. */
     fun runInPage(js: String)
+
+    /** Shows the page's input mode (`WS.setMode`), as the mode display at the bottom right does. */
+    fun setMode(mode: InputMode)
+
+    /** Whether the tab is the one being looked at and a key was just pressed, so a `WS.run` call is the user's. */
+    fun isUserTyping(): Boolean
+
+    /** Does an app operation for a script's key (`WS.run`). */
+    fun perform(action: ShortcutAction)
 }
 
 /**
@@ -178,6 +187,25 @@ class UserScriptBridge(
         requests.remove(requestKey(token, id))?.cancel(true)
     }
 
+    /** `WS.setMode`: the page's input mode (visual, insert or hint) for the mode display. */
+    @JavascriptInterface
+    fun setMode(token: String?, mode: String?) {
+        granted(token, GmApi.WS_MODE) ?: return
+        val inputMode = InputMode.of(mode)
+        onMain(token) { host.setMode(inputMode) }
+    }
+
+    /**
+     * `WS.run`: an app operation the page cannot do itself, for the Vim keys' tab commands. Only [RUNNABLE]
+     * actions, and only right after a key press in the visible tab, since a page could get hold of a token.
+     */
+    @JavascriptInterface
+    fun run(token: String?, action: String?) {
+        granted(token, GmApi.WS_RUN) ?: return
+        val runnable = RUNNABLE.firstOrNull { it.name == action } ?: return
+        onMain(token) { if (host.isUserTyping()) host.perform(runnable) }
+    }
+
     /** The script [token] belongs to on this document, if it is still enabled and granted [api]. */
     private fun granted(token: String?, api: GmApi): Running? {
         val page = token?.let { running[it] } ?: return null
@@ -224,6 +252,12 @@ class UserScriptBridge(
 
     companion object {
         const val INTERFACE = "wsUserScripts"
+
+        /** What `WS.run` may do: exactly what the built-in Vim keys need (J K gt gT x X t o T). */
+        val RUNNABLE = setOf(
+            ShortcutAction.NEXT_TAB, ShortcutAction.PREV_TAB, ShortcutAction.CLOSE_TAB, ShortcutAction.REOPEN_TAB,
+            ShortcutAction.NEW_TAB, ShortcutAction.FOCUS_ADDRESS, ShortcutAction.SEARCH_TABS,
+        )
     }
 }
 
@@ -233,7 +267,7 @@ object UserScriptRuntime {
     private val API_NAMES = listOf(
         "GM_info", "GM", "unsafeWindow", "GM_getValue", "GM_setValue", "GM_deleteValue", "GM_listValues",
         "GM_addStyle", "GM_addElement", "GM_xmlhttpRequest", "GM_openInTab", "GM_setClipboard", "GM_notification",
-        "GM_registerMenuCommand", "GM_unregisterMenuCommand", "GM_getResourceText", "GM_getResourceURL", "GM_log",
+        "GM_registerMenuCommand", "GM_unregisterMenuCommand", "GM_getResourceText", "GM_getResourceURL", "GM_log", "WS",
     )
 
     /**
@@ -341,9 +375,10 @@ object UserScriptRuntime {
           openInTab:later(openInTab),setClipboard:later(setClipboard),notification:later(notification),
           registerMenuCommand:registerMenuCommand,unregisterMenuCommand:unregisterMenuCommand,
           getResourceText:later(getResourceText),getResourceUrl:later(getResourceURL),log:log};
+        var WS={setMode:function(m){b.setMode(t,String(m));},run:function(a){b.run(t,String(a));}};
         return {GM_info:info,GM:GM,unsafeWindow:window,GM_getValue:getValue,GM_setValue:setValue,GM_deleteValue:deleteValue,
           GM_listValues:listValues,GM_addStyle:addStyle,GM_addElement:addElement,GM_xmlhttpRequest:xhr,GM_openInTab:openInTab,
           GM_setClipboard:setClipboard,GM_notification:notification,GM_registerMenuCommand:registerMenuCommand,
-          GM_unregisterMenuCommand:unregisterMenuCommand,GM_getResourceText:getResourceText,GM_getResourceURL:getResourceURL,GM_log:log};}
+          GM_unregisterMenuCommand:unregisterMenuCommand,GM_getResourceText:getResourceText,GM_getResourceURL:getResourceURL,GM_log:log,WS:WS};}
     """.trimIndent()
 }
