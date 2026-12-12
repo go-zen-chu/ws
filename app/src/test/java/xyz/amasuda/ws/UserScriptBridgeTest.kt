@@ -22,7 +22,10 @@ class UserScriptBridgeTest {
         val notes = mutableListOf<String>()
         val asked = mutableListOf<String>()
         val pageJs = mutableListOf<String>()
+        val modes = mutableListOf<InputMode>()
+        val performed = mutableListOf<ShortcutAction>()
         var allowConnect: Boolean? = null
+        var typing = true
 
         override fun openTab(url: String, background: Boolean) { tabs += url to background }
         override fun copyText(text: String) { copied += text }
@@ -32,6 +35,9 @@ class UserScriptBridgeTest {
             allowConnect?.let(answer)
         }
         override fun runInPage(js: String) { pageJs += js }
+        override fun setMode(mode: InputMode) { modes += mode }
+        override fun isUserTyping(): Boolean = typing
+        override fun perform(action: ShortcutAction) { performed += action }
     }
 
     private val inline = Executor { it.run() }
@@ -190,6 +196,43 @@ class UserScriptBridgeTest {
         bridge.xhr(token, "2", "not json")
         assertTrue(fetcher.requests.isEmpty())
         assertEquals(2, host.pageJs.count { it.contains("\"error\"") })
+    }
+
+    @Test
+    fun ifWsSetModeIsGrantedTheModeShouldReachTheApp() {
+        val (bridge, token) = bridgeWith("grant WS.setMode")
+        bridge.setMode(token, "insert")
+        bridge.setMode(token, "hint")
+        bridge.setMode(token, "bogus")
+        assertEquals(listOf(InputMode.INSERT, InputMode.HINT, InputMode.VISUAL), host.modes)
+    }
+
+    @Test
+    fun ifWsApisAreNotGrantedByNameTheyShouldBeRefused() {
+        listOf(arrayOf(), arrayOf("grant GM_setValue")).forEach { grants ->
+            host.modes.clear()
+            val (bridge, token) = bridgeWith(*grants)
+            bridge.setMode(token, "insert")
+            bridge.run(token, "CLOSE_TAB")
+            assertTrue(host.modes.isEmpty() && host.performed.isEmpty())
+        }
+    }
+
+    @Test
+    fun ifWsRunIsGrantedOnlyTheVimKeysActionsShouldRunAndOnlyWhileTheUserTypes() {
+        val (bridge, token) = bridgeWith("grant WS.run")
+        UserScriptBridge.RUNNABLE.forEach { bridge.run(token, it.name) }
+        bridge.run(token, "SAVE_SESSION")
+        bridge.run(token, "OPEN_TERMUX")
+        bridge.run(token, "nonsense")
+        bridge.run(token, null)
+        bridge.run("forged", "CLOSE_TAB")
+        assertEquals(UserScriptBridge.RUNNABLE.toList(), host.performed)
+
+        host.performed.clear()
+        host.typing = false
+        bridge.run(token, "CLOSE_TAB")
+        assertTrue(host.performed.isEmpty())
     }
 
     @Test
