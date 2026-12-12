@@ -12,6 +12,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
@@ -883,18 +884,19 @@ class MainActivity : Activity() {
      * (or right-click) for the group menu.
      */
     private fun groupHeader(group: TabGroup, row: TabRow.Header): View {
-        val arrow = if (group.collapsed) "▸" else "▾"
         val iconOnly = tabDisplay == TabDisplay.ICON
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = if (iconOnly) Gravity.CENTER else Gravity.CENTER_VERTICAL
-            minimumHeight = dp(32)
-            setPadding(dp(if (iconOnly) 0 else 8), 0, dp(if (iconOnly) 0 else 8), 0)
-            addView(TextView(context).apply {
-                text = arrow
-                textSize = 12f
-                setTextColor(Palette.TEXT)
-            })
+            // The whole header toggles the group, so its height is the chevron's touch target.
+            minimumHeight = dp(GROUP_HEADER_MIN_DP)
+            setPadding(dp(if (iconOnly) 0 else 4), 0, dp(if (iconOnly) 0 else 8), 0)
+            val chevron = dp(if (iconOnly) GROUP_CHEVRON_RAIL_DP else GROUP_CHEVRON_DP)
+            addView(ImageView(context).apply {
+                setImageResource(R.drawable.ic_chevron)
+                imageTintList = ColorStateList.valueOf(Palette.TEXT)
+                rotation = if (group.collapsed) -90f else 0f
+            }, LinearLayout.LayoutParams(chevron, chevron))
             group.color?.let { addView(groupColorDot(it), LinearLayout.LayoutParams(dp(GROUP_DOT_DP), dp(GROUP_DOT_DP)).apply { marginStart = dp(if (iconOnly) 2 else 6); marginEnd = dp(if (iconOnly) 2 else 6) }) }
             addView(TextView(context).apply {
                 text = if (iconOnly) group.name.take(1) else group.name
@@ -3069,6 +3071,9 @@ class MainActivity : Activity() {
         const val DROP_BOX_FILL_ALPHA = 0x33
         const val GROUP_BADGE_DP = 18
         const val GROUP_DOT_DP = 8
+        const val GROUP_HEADER_MIN_DP = 48
+        const val GROUP_CHEVRON_DP = 20
+        const val GROUP_CHEVRON_RAIL_DP = 16
         const val GROUP_ACCENT_DP = 2
         const val GROUP_ITEMS = 1
         const val GROUP_ACTIONS = 2

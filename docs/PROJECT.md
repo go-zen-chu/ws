@@ -67,7 +67,7 @@ wide (DeX)                                    compact (phone)
 
 ### Tab groups
 
-- A **group** is a named, collapsible set of adjacent tabs, drawn as a header (▾, a dot of the group's color, the name, and the tab count in a circle at its right end that stays visible when a long name is cut short) with its tabs indented under it, each with a thin bar of the group's color at its start edge. Groups are saved per session (`groups`)
+- A **group** is a named, collapsible set of adjacent tabs, drawn as a 48dp-tall header (a vector chevron in the text color, 20dp, or 16dp on the icon rail, pointing down when expanded and right when collapsed; a dot of the group's color, the name, and the tab count in a circle at its right end that stays visible when a long name is cut short) with its tabs indented under it, each with a thin bar of the group's color at its start edge. Groups are saved per session (`groups`)
 - **Colors**: a new group gets the first color of a fixed palette (Chrome's dark-theme group colors: blue, red, yellow, green, pink, purple, cyan, orange, grey) that no other group has, and the least used one once all are taken (`GroupColors`). Groups saved without a color get one on load. The header's menu has Color: a swatch per color, or Auto to pick an automatic one again
 - **Drag and drop** decides grouping (`TabGroups.drop`). While dragging, the list shows the result before release (`TabGroups.effect`): a filled blue box around the tab or header it groups with, otherwise a blue line that is indented when the tab ends up in a group and full width when it does not. A label at the right end says what happens: Move / New group / Add to <group> / Remove from <group> (no label on the icon rail). Dropping onto a tab of its own group is just a move, so it shows a line:
   - onto the middle of a tab: joins its group, or makes a new group "Group N" with it
@@ -469,6 +469,7 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 
 ### Done
 
+- [x] A larger, clearer collapse chevron on group headers
 - [x] Drag a group's header to move the whole group
 - [x] Collapsing a group hides all its tabs, including the shown one
 - [x] The Vimium-style keys moved into a built-in user script ("ws Vim keys", on by default, can be turned off or reset), with scrolling, find, history, copy URL and tab keys added; it reaches the app through two explicitly granted `WS.*` APIs
@@ -565,3 +566,4 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-12-12 | Everything written to the repository or GitHub is in English, including the release PR summary; only deliberately localized UI text (`values-ja`, the built-in user script's Japanese labels) is Japanese | Both ws and GuitarMR are public, so anyone reading them should be able to follow along |
 | 2026-12-12 | A group's header long-press starts a framework drag like a tab's, and a release without moving opens the group menu (right-click still opens it directly). A dropped group snaps out of other groups and the pinned tabs | Group headers only had a menu on long-press, so a drag never started. Reusing the tab drag keeps one gesture and the same drop line; snapping keeps groups adjacent without a separate drop mode |
 | 2026-12-12 | A collapsed group hides all its tabs, the shown one too (not Chrome's "keep the active tab visible"); its header is highlighted instead and the list scrolls to it | The owner wants a collapsed group to tidy the list away completely. Highlighting the header still tells where the shown page lives |
+| 2026-12-12 | Group headers use a vector chevron (`ic_chevron`, tinted with the text color, rotated for collapsed) instead of the ▾ / ▸ glyphs, and are at least 48dp tall | The 12sp glyphs were too small to read; a drawable renders the same on every device font, and since the whole header toggles the group, its height is the touch target |
