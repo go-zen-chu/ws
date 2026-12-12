@@ -23,6 +23,6 @@ Design, architecture, TODOs and the decision log are in [docs/PROJECT.md](docs/P
 - Check: `./gradlew testReleaseUnitTest lintRelease assembleRelease assembleDebug` (same as CI)
 - Release train: open PRs against `preview-release` (never `main`) and turn on auto-merge with a merge commit: `gh pr create --base preview-release` then `gh pr merge --auto --merge`. Each merge publishes ws preview (`xyz.amasuda.ws.preview`) as a pre-release
 - Never push to, approve or merge into `main`. The bot's standing PR "Release: preview-release → main" is merged only by the owner
-- After your PR merges into `preview-release`, update that release PR's summary (`gh pr edit <N> --body-file …`): rewrite the text between `<!-- summary:start -->` and `<!-- summary:end -->` in Japanese, 3–6 bullets covering the whole release so far (what users get, notable risks, what to check on a device). Leave the rest of the body alone; CI regenerates it
+- After your PR merges into `preview-release`, update that release PR's summary (`gh pr edit <N> --body-file …`): rewrite the text between `<!-- summary:start -->` and `<!-- summary:end -->` in English (like every PR body), 3–6 bullets covering the whole release so far (what users get, notable risks, what to check on a device). Leave the rest of the body alone; CI regenerates it
 - Fill in the PR template's "Device check" so it ends up in the release PR
 - If a "Sync main into preview-release" PR is left open, merge it with `gh pr merge <N> --merge`
