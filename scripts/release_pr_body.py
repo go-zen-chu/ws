@@ -22,6 +22,8 @@ INTERNAL_PREFIXES = (".github/", "docs/", "scripts/", "app/src/test/", "gradle/"
 INTERNAL_FILES = ("build.gradle.kts", "app/build.gradle.kts", "settings.gradle.kts", "gradle.properties")
 GROUPS = (("features", "Features"), ("fixes", "Fixes"), ("internal", "Internal"))
 MAX_DESCRIPTION = 200
+# Only list items count as device checks, so a trailing signature line in the last section is skipped.
+LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s*)?(\S.*)")
 # Unchecked "CI: ..." items are covered by the required checks, so they are not device checks.
 UNCHECKED = re.compile(r"^\s*[-*+]\s*\[ \]\s*(?!CI\b)(\S.*)")
 
@@ -97,7 +99,9 @@ def device_checks(pr):
     """Returns what the PR asks to check on a device: its device sections and unchecked test items."""
     parts = sections(pr.get("body"))
     unchecked = [m.group(1).strip() for text in parts.values() for m in map(UNCHECKED.match, text.splitlines()) if m]
-    checks = section_items(parts, "device") + unchecked
+    listed = [m.group(1).strip() for name, text in parts.items() if "device" in name
+              for m in map(LIST_ITEM.match, text.splitlines()) if m]
+    checks = listed + unchecked
     return [shorten(check) for check in dict.fromkeys(checks)]
 
 
