@@ -139,33 +139,45 @@ class AccessibilityTest {
          */
         fun accessibilityErrors(root: View): List<AccessibilityHierarchyCheckResult> {
             val hierarchy = AccessibilityHierarchyAndroid.newBuilder(root).build()
-            val parameters = Parameters().apply {
-                putScreenCapture(BitmapImage(render(root)))
-                // Wide windows (DeX) are used with a mouse or trackpad, so the tab list is dense there (32dp rows,
-                // above WCAG 2.5.8's 24px minimum); phones keep ATF's default 48dp.
-                if (root.resources.configuration.screenWidthDp >= COMPACT_WIDTH_DP) putCustomTouchTargetSize(POINTER_TARGET_DP)
-            }
+            val parameters = Parameters().apply { putScreenCapture(BitmapImage(render(root))) }
             val dimmed = root.findViewById<View>(R.id.scrim)?.takeIf { it.isShown }?.let(::screenBounds)
+            val tabList = root.findViewById<View>(R.id.tab_list)?.takeIf { it.isShown }?.let {
+                val compact = root.resources.configuration.screenWidthDp < COMPACT_WIDTH_DP
+                DenseArea(screenBounds(it), (if (compact) TAB_ROW_TOUCH_DP else TAB_ROW_POINTER_DP) * root.resources.displayMetrics.density)
+            }
             return AccessibilityCheckPreset.getAccessibilityHierarchyChecksForPreset(AccessibilityCheckPreset.LATEST)
                 .flatMap { it.runCheckOnHierarchy(hierarchy, null, parameters) }
                 .filter { it.type == AccessibilityCheckResultType.ERROR || it.type == AccessibilityCheckResultType.WARNING }
-                .filterNot { isIntended(it, dimmed) }
+                .filterNot { isIntended(it, dimmed, tabList) }
         }
 
+        /** A part of the screen whose touch targets may be [minPx] instead of ATF's 48dp. */
+        private class DenseArea(val bounds: Rect, val minPx: Float)
+
         /** The findings that follow from a design choice rather than a defect. */
-        private fun isIntended(result: AccessibilityHierarchyCheckResult, dimmed: Rect?): Boolean {
+        private fun isIntended(result: AccessibilityHierarchyCheckResult, dimmed: Rect?, tabList: DenseArea?): Boolean {
             val element = result.element ?: return false
             val check = result.sourceCheckClass.simpleName
+            val bounds = element.boundsInScreen
             // The sidebar's width is fixed on purpose: the user drags it to the width they want, and its rows ellipsize.
             if (check == "TextSizeCheck" && element.resourceName == "xyz.amasuda.ws:id/sidebar") return true
+            // The tab list is dense on purpose so many tabs fit: 40dp rows on phones, 32dp on wide windows (DeX, used
+            // with a pointer), both well above WCAG 2.5.8's 24px minimum. Only its rows, × and group headers get the
+            // smaller size; everything else is held to 48dp.
+            if (check == "TouchTargetSizeCheck" && tabList != null &&
+                tabList.bounds.contains(bounds.left, bounds.top, bounds.right, bounds.bottom) &&
+                bounds.width >= tabList.minPx && bounds.height >= tabList.minPx
+            ) {
+                return true
+            }
             // Behind the open phone drawer the page is dimmed on purpose and hidden from screen readers.
             if (dimmed == null || element.isImportantForAccessibility || check !in CONTRAST_CHECKS) return false
-            val bounds = element.boundsInScreen
             return dimmed.contains(bounds.left, bounds.top, bounds.right, bounds.bottom)
         }
 
         private const val COMPACT_WIDTH_DP = 600
-        private const val POINTER_TARGET_DP = 32
+        private const val TAB_ROW_TOUCH_DP = 40
+        private const val TAB_ROW_POINTER_DP = 32
 
         private val CONTRAST_CHECKS = setOf("TextContrastCheck", "ImageContrastCheck")
 

@@ -61,6 +61,7 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
@@ -422,6 +423,7 @@ class MainActivity : Activity() {
             }
         }
         tabScroll = ScrollView(this).apply {
+            id = R.id.tab_list
             isVerticalScrollBarEnabled = false
             addView(FrameLayout(context).apply {
                 addView(tabList, MATCH_PARENT, WRAP_CONTENT)
@@ -755,8 +757,9 @@ class MainActivity : Activity() {
         val iconOnly = tabDisplay == TabDisplay.ICON
         val selected = index == activeIndex
         val showIcon = tab.pinned || tabDisplay != TabDisplay.TITLE
-        // The icon rail is too narrow for a close button; Ctrl+W and the tab menu still close tabs.
-        val showClose = !tab.pinned && !iconOnly
+        // The icon rail is too narrow for a close button, and phones close tabs by swiping them left; Ctrl+W, the tab
+        // menu and the screen reader's "Close tab" action still close them.
+        val showClose = !tab.pinned && !iconOnly && !compact
         val lastPinned = tab.pinned && tabs.getOrNull(index + 1)?.pinned != true
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -771,6 +774,7 @@ class MainActivity : Activity() {
             alpha = if (tab === dragTab) DRAGGED_TAB_ALPHA else 1f
             contentDescription = tab.label(home)
             tooltipText = tab.details(home)
+            accessibilityDelegate = closeTabAction(tab)
             if (showIcon) addView(tabIcon(tab))
             if (!iconOnly) {
                 addView(TextView(context).apply {
@@ -803,6 +807,20 @@ class MainActivity : Activity() {
                 if (tab.group != null && !iconOnly) marginStart = dp(GROUP_INDENT_DP)
                 bottomMargin = dp(if (lastPinned) PINNED_GAP_DP else 1)
             }
+        }
+    }
+
+    /** Offers screen readers a "Close tab" action on a tab row, since swiping and × are not reachable that way. */
+    private fun closeTabAction(tab: BrowserTab) = object : View.AccessibilityDelegate() {
+        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(host, info)
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.action_close_tab, getString(R.string.action_close_tab)))
+        }
+
+        override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean {
+            if (action != R.id.action_close_tab) return super.performAccessibilityAction(host, action, args)
+            closeTab(tabs.indexOf(tab))
+            return true
         }
     }
 
@@ -2025,10 +2043,11 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Height of tab rows and group headers (and the width of their ×). Phones get full touch targets; wide windows
-     * (DeX, used with a mouse or trackpad) get a dense list whose rows still exceed WCAG 2.5.8's 24px minimum.
+     * Height of tab rows and group headers (and the width of their ×). The list is dense so many tabs fit: a little
+     * taller on phones for fingers, tighter on wide windows (DeX, used with a mouse or trackpad). Both stay well above
+     * WCAG 2.5.8's 24px minimum target.
      */
-    private fun tabRowDp(): Int = if (compact) TOUCH_TARGET_DP else POINTER_TARGET_DP
+    private fun tabRowDp(): Int = if (compact) TAB_ROW_TOUCH_DP else TAB_ROW_POINTER_DP
 
     private fun applySidebar() {
         val show = prefs.getBoolean(sidebarKey(), !compact)
@@ -3100,8 +3119,9 @@ class MainActivity : Activity() {
         /** The smallest size of anything tappable (Android's accessibility guideline). */
         const val TOUCH_TARGET_DP = 48
 
-        /** The tab list's target size on wide windows, where a pointer is the main input (see [tabRowDp]). */
-        const val POINTER_TARGET_DP = 32
+        /** The tab list's target sizes on phones and on wide windows, where a pointer is the main input (see [tabRowDp]). */
+        const val TAB_ROW_TOUCH_DP = 40
+        const val TAB_ROW_POINTER_DP = 32
         const val ADDRESS_INSET_DP = 6
         const val DRAGGED_TAB_ALPHA = 0.4f
         const val TAB_SWIPE_RED = 0xFFC42B1C.toInt()
