@@ -46,6 +46,14 @@ class NewTabRowTest {
     }
 
     @Test
+    fun ifTheTabListIsShown_itsHeaderShouldHaveNoNewTabButton() {
+        val activity = launch(TabDisplay.ICON_AND_TITLE)
+        fun count(view: View): Int = (if (view.contentDescription?.toString() == ROW) 1 else 0) +
+            (if (view is ViewGroup) (0 until view.childCount).sumOf { count(view.getChildAt(it)) } else 0)
+        assertEquals(1, count(activity.window.decorView))
+    }
+
+    @Test
     fun ifTabsShowAsAnIconRail_theNewTabRowShouldStillBeThere() {
         assertNotNull(described(launch(TabDisplay.ICON), ROW))
     }
@@ -69,6 +77,6 @@ class NewTabRowTest {
     }
 
     private companion object {
-        const val ROW = "New tab at the end of the list"
+        const val ROW = "New tab (Ctrl+T)"
     }
 }

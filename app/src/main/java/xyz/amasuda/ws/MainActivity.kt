@@ -400,10 +400,6 @@ class MainActivity : Activity() {
                     setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_search, 0, 0, 0)
                 },
             )
-            addView(iconButton("+", getString(R.string.new_tab), ShortcutAction.NEW_TAB) {
-                closeSidebarIfCompact()
-                newTab()
-            })
         }
         tabList = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -806,8 +802,8 @@ class MainActivity : Activity() {
     }
 
     /**
-     * The row after the last tab that opens a new tab, like the + in the list's header. It looks like a tab row but
-     * cannot be dragged or swiped; a tab dropped on it lands at the end of the list.
+     * The row after the last tab that opens a new tab (the list's only + button; Ctrl+T does the same). It looks like
+     * a tab row but cannot be dragged or swiped; a tab dropped on it lands at the end of the list.
      */
     private fun newTabRow(): View {
         val iconOnly = tabDisplay == TabDisplay.ICON
@@ -817,8 +813,8 @@ class MainActivity : Activity() {
             minimumHeight = dp(tabRowDp())
             setPadding(dp(if (iconOnly) 0 else 8), 0, dp(if (iconOnly) 0 else 8), 0)
             background = rippleBackground()
-            contentDescription = getString(R.string.new_tab_at_end)
-            tooltipText = withShortcut(getString(R.string.new_tab), ShortcutAction.NEW_TAB)
+            contentDescription = withShortcut(getString(R.string.new_tab), ShortcutAction.NEW_TAB)
+            tooltipText = contentDescription
             addView(TextView(context).apply {
                 text = "+"
                 textSize = 14f
