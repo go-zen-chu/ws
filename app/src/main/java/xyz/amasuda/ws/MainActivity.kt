@@ -5,6 +5,7 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.ActivityOptions
 import android.app.AlertDialog
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
@@ -21,6 +22,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
@@ -3125,10 +3127,18 @@ class MainActivity : Activity() {
 
     // ---- Outside the app ----------------------------------------------------------------
 
+    /** Opens Termux next to ws: where the setting says in a DeX window, in the other half of the split screen on a phone. */
     private fun openTermux() {
         val launch = packageManager.getLaunchIntentForPackage(TERMUX_PACKAGE)
         if (launch != null) {
-            startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT))
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val bounds = if (inFreeformWindow()) termuxPlacement().launchBounds(windowBounds()) else null
+            if (bounds == null) {
+                startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT))
+            } else {
+                val rect = Rect(bounds.left, bounds.top, bounds.right, bounds.bottom)
+                startActivity(launch, ActivityOptions.makeBasic().setLaunchBounds(rect).toBundle())
+            }
             return
         }
         AlertDialog.Builder(this)
@@ -3137,6 +3147,46 @@ class MainActivity : Activity() {
             .setPositiveButton(getString(R.string.open_fdroid)) { _, _ -> openExternal(TERMUX_FDROID_URL) }
             .setNegativeButton(getString(R.string.close), null)
             .show()
+    }
+
+    private fun termuxPlacement(): TermuxPlacement = TermuxPlacement.decode(prefs.getString(KEY_TERMUX_PLACEMENT, null))
+
+    /** Whether ws is a freeform window (DeX or another desktop mode), the only place launch bounds are honoured. */
+    private fun inFreeformWindow(): Boolean {
+        val config = resources.configuration
+        // No public API reports the windowing mode, but Configuration's text carries it; Samsung documents
+        // semDesktopModeEnabled for detecting DeX.
+        if (config.toString().contains("mWindowingMode=freeform")) return true
+        return runCatching {
+            config.javaClass.getField("semDesktopModeEnabled").getInt(config) ==
+                config.javaClass.getField("SEM_DESKTOP_MODE_ENABLED").getInt(config)
+        }.getOrDefault(false)
+    }
+
+    /** ws's window in screen pixels. */
+    private fun windowBounds(): WindowBounds {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val r = windowManager.currentWindowMetrics.bounds
+            return WindowBounds(r.left, r.top, r.right, r.bottom)
+        }
+        val decor = window.decorView
+        val location = IntArray(2).also { decor.getLocationOnScreen(it) }
+        return WindowBounds(location[0], location[1], location[0] + decor.width, location[1] + decor.height)
+    }
+
+    private fun addTermuxPlacementMenu(menu: Menu) {
+        val current = termuxPlacement()
+        menu.addSubMenu(getString(R.string.termux_placement)).apply {
+            TermuxPlacement.entries.forEach { placement ->
+                add(GROUP_ITEMS, Menu.NONE, Menu.NONE, getString(placement.labelRes)).setChecked(placement == current)
+                    .setOnMenuItemClickListener {
+                        prefs.edit().putString(KEY_TERMUX_PLACEMENT, placement.name).apply()
+                        true
+                    }
+            }
+            setGroupCheckable(GROUP_ITEMS, true, true)
+            add(GROUP_ACTIONS, Menu.NONE, Menu.NONE, getString(R.string.termux_placement_note)).setEnabled(false)
+        }
     }
 
     /** Opens a URL in another app; on DeX it opens in a window next to ws. */
@@ -3235,6 +3285,7 @@ class MainActivity : Activity() {
         menu.add(getString(R.string.desktop_mode)).setCheckable(true).setChecked(desktopMode)
             .setOnMenuItemClickListener { setDesktopMode(!desktopMode); true }
         menu.add(withShortcut(getString(R.string.open_termux), ShortcutAction.OPEN_TERMUX)).setOnMenuItemClickListener { openTermux(); true }
+        addTermuxPlacementMenu(menu)
         menu.add(withShortcut(getString(R.string.shortcut_settings), ShortcutAction.SHOW_SHORTCUTS))
             .setOnMenuItemClickListener { shortcutSettings(); true }
         menu.add(getString(R.string.export_settings)).setOnMenuItemClickListener { exportSettings(); true }
@@ -3383,6 +3434,7 @@ class MainActivity : Activity() {
         const val USER_SCRIPT_DIR = "userscripts"
         const val HISTORY_FILE = "history.json"
         const val KEY_HISTORY_RETENTION = "history_retention"
+        const val KEY_TERMUX_PLACEMENT = "termux_placement"
 
         /** History rows drawn at once; more are reached by searching. */
         const val HISTORY_SHOWN = 200

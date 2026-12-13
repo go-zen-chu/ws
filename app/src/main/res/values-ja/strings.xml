@@ -91,6 +91,10 @@
     <string name="action_toggle_fullscreen">全画面の切替</string>
     <string name="save_session">セッションを保存</string>
     <string name="open_termux">Termux を開く</string>
+    <string name="termux_placement">Termux を開く位置</string>
+    <string name="termux_placement_right">右</string>
+    <string name="termux_placement_bottom">下半分</string>
+    <string name="termux_placement_note">DeX のウィンドウで有効です。スマホの分割画面では Android が位置を決めます。</string>
     <string name="shortcut_settings">ショートカットの設定</string>
     <string name="search_tabs">タブを検索</string>
     <string name="search_tabs_hint">タイトルまたは URL</string>

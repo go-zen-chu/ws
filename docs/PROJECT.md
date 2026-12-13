@@ -324,6 +324,7 @@ wide (DeX)                                    compact (phone)
 | `UserScriptHttp.kt` | `HttpFetcher` / `UrlConnectionFetcher` (requests outside the page, with the WebView's cookies through `CookieJar`), `XhrRequest` (a `GM_xmlhttpRequest` call and its answer) |
 | `UserScriptBridge.kt` | `UserScriptBridge` (one tab's scripts: what to inject per document, the `wsUserScripts` interface and its checks, `WS.run`'s allowed actions), `UserScriptHost` (what it needs from the app), `UserScriptRuntime` (the injected GM_* and `WS.*` APIs) |
 | `Web.kt` | `UrlInput` (address bar input → URL), `UserAgent` (desktop UA), `LinkClicks` (Ctrl+click / middle-click), `PageFixes` (per-site CSS fixes), constants |
+| `TermuxPlacement.kt` | `WindowBounds` and `TermuxPlacement` (the "Open Termux at" setting and the launch bounds it gives in a DeX window) |
 | `Ui.kt` | Colors (`Palette`) and `dp()`, `SidebarWidth` (sidebar width range and which bound a width has reached), `SidebarEdge` (the strip that grabs the edge) |
 | `res/values/strings.xml` / `res/values-ja/strings.xml` | UI text in English (default) / Japanese |
 
@@ -339,6 +340,7 @@ wide (DeX)                                    compact (phone)
 | `sidebar_visible` / `sidebar_visible_compact` | Sidebar visibility for wide / compact |
 | `sidebar_width` | Sidebar width (dp). Fitted to the window with `SidebarWidth.clamp` when shown |
 | `history_retention` | How long the browsing history is kept: a `HistoryRetention` name (`WEEK`, `MONTH`, `TWO_MONTHS`, `THREE_MONTHS`, `FOREVER`). Missing means `TWO_MONTHS` (60 days) |
+| `termux_placement` | Where Termux opens in a DeX window: a `TermuxPlacement` name (`RIGHT`, `BOTTOM`). Missing means `RIGHT` |
 
 Favicons are not in SharedPreferences: they are PNGs in `cacheDir/favicons/` (one per host), which Android may clear at any time; they come back on the next visit.
 Page snapshots are JPEGs in `cacheDir/snapshots/`, named by the SHA-256 of the URL; the file time is the capture time.
@@ -360,7 +362,7 @@ User scripts are not in SharedPreferences either, since they and their `@require
 - **Sidebar**: `body` (a FrameLayout) stacks the content, the scrim (compact only) and the sidebar. On wide the content's left margin is the sidebar width. The margin is applied by reassigning the LayoutParams (only mutating `marginStart` is not re-resolved after the first layout, which left a blank strip when the sidebar was hidden)
 - **Renderer crash**: `onRenderProcessGone` destroys that tab's WebView and recreates it when the tab is shown again
 - **Page snapshots**: `onStop` → `saveSnapshot()` draws the shown WebView (shifted by its scroll position) into a bitmap that `PageSnapshotStore` writes on a background thread. When `activate` creates a WebView, `coverWithSnapshot` puts the stored picture in an `ImageView` above it (`BrowserTab.snapshot`); `onPageFinished` → `postVisualStateCallback` removes it once the new page is drawn
-- **Other apps**: the external browser and Termux open in an adjacent window with `FLAG_ACTIVITY_LAUNCH_ADJACENT`. `intent://` URLs lose their component / selector and are limited to BROWSABLE
+- **Other apps**: the external browser and Termux open in an adjacent window with `FLAG_ACTIVITY_LAUNCH_ADJACENT`. When ws is a freeform window (DeX; detected from the configuration's windowing mode or Samsung's `semDesktopModeEnabled`) and the menu's "Open Termux at" is "Bottom half", Termux instead opens with `ActivityOptions.setLaunchBounds` over the bottom half of ws's window (`TermuxPlacement.launchBounds`); ws's own window is not resized, since apps cannot resize their freeform window. Phone split screen ignores the setting: Android picks the side. `intent://` URLs lose their component / selector and are limited to BROWSABLE
 
 ### Build and distribution
 
@@ -450,6 +452,7 @@ scripts/install.sh release      # install the latest GitHub Release as ws
 - [ ] Settings export / import: does the file picker save to and open from Downloads / Drive?
 - [ ] User scripts: does installing from Greasy Fork and from raw GitHub links work? Do popular scripts (e.g. ones using `GM_xmlhttpRequest`, `@require` jQuery, menu commands) behave as in Tampermonkey? Is `document-start` early enough for the scripts that use it?
 - [ ] Does the UI switch between English and Japanese with the device language, and does any text overflow in either language?
+- [ ] Open Termux at "Bottom half" on DeX: does Termux open over the bottom half of ws, including when Termux is already running (launch bounds may only apply to a new task)? Does "Right" still open as before?
 - [ ] Browsing history: are GitHub's SPA navigations and sign-in redirects recorded once each, with the right titles? Does Ctrl+H reach ws on DeX, and is losing VS Code's Replace (Ctrl+H) on github.dev acceptable?
 
 ### DeX / app usability
@@ -511,6 +514,7 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 
 ### Done
 
+- [x] Choose where Termux opens on DeX: right (as before) or the bottom half of ws's window (menu ⋮ → Open Termux at)
 - [x] The tab search also finds pages in the browsing history, in their own section with a clock icon
 - [x] Browsing history: every visited page kept on the device for 60 days by default (configurable), a History dialog (Ctrl+H) grouped by day with search, open / open in new tab / delete, and Clear history
 - [x] Accessibility checks on every PR (Android Lint + ATF under Robolectric) and the fixes they found: 48dp touch targets, contrast of muted text, labels for × and the drawer scrim, a distinct ★ label, headings, hiding the page behind the phone drawer
@@ -622,3 +626,4 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-12-13 | Add a "+ New tab" row after the last tab and keep the header's + | Like Chrome's and Arc's vertical tabs, the place to add a tab is where it will appear. The header + stays reachable when the end of a long list is scrolled away |
 | 2026-12-13 | Remove the + from the tab list's header; the "+ New tab" row at the end of the list and Ctrl+T open new tabs (replaces keeping the header +) | The owner found the header + easy to miss next to the end row, so it only duplicated it |
 | 2026-12-13 | The tab search also searches the browsing history, below the open tabs: only once something is typed, one row per URL, not for pages already open, at most 8 rows with "Search all history…" for the rest. History rows get a clock icon, a dimmer title, the visit time and a "History:" screen reader label; tab rows keep their favicon and group bar with "Switch to tab" | One search box finds a page whether it is open or was open before, while switching to an open tab stays the first result. The owner wanted the two kinds clearly apart, so each differs by icon, text and spoken label, not only by section |
+| 2026-12-13 | "Open Termux at" Right / Bottom half (default Right). Bottom half uses `setLaunchBounds` over the bottom half of ws's window, only in freeform (DeX) windows; Right and phone split screen keep `FLAG_ACTIVITY_LAUNCH_ADJACENT` | The owner wanted Termux below ws on DeX. Apps cannot resize their own freeform window, so Termux overlaps ws's lower half rather than ws shrinking. Launch bounds on a phone could open a pop-up window instead of the split, and in split screen Android picks the side, so the setting only applies to DeX. Right keeps today's behaviour so nothing changes for the default |
