@@ -149,6 +149,9 @@ class MainActivity : Activity() {
     private val defaultUserAgent by lazy { WebSettings.getDefaultUserAgent(this) }
 
     private lateinit var tabList: LinearLayout
+
+    /** Holds the "New tab" row after the last tab; outside [tabList] so its children stay one per rendered row. */
+    private lateinit var tabListEnd: FrameLayout
     private lateinit var tabScroll: ScrollView
     private lateinit var dropIndicator: View
     private lateinit var dropLabel: TextView
@@ -437,8 +440,13 @@ class MainActivity : Activity() {
         tabScroll = ScrollView(this).apply {
             id = R.id.tab_list
             isVerticalScrollBarEnabled = false
+            tabListEnd = FrameLayout(context)
             addView(FrameLayout(context).apply {
-                addView(tabList, MATCH_PARENT, WRAP_CONTENT)
+                addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(tabList, MATCH_PARENT, WRAP_CONTENT)
+                    addView(tabListEnd, MATCH_PARENT, WRAP_CONTENT)
+                }, MATCH_PARENT, WRAP_CONTENT)
                 addView(dropIndicator, FrameLayout.LayoutParams(MATCH_PARENT, dp(2)))
                 addView(dropLabel, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.END or Gravity.TOP).apply {
                     marginEnd = dp(8)
@@ -756,6 +764,8 @@ class MainActivity : Activity() {
                 is TabRow.Tab -> tabList.addView(swipeToClose(tabRow(tabs[row.index], row.index), tabs[row.index]))
             }
         }
+        tabListEnd.removeAllViews()
+        tabListEnd.addView(newTabRow())
         // While a tab or group is dragged the list follows the finger instead of the active tab.
         if (dragTab != null || dragGroup != null) return
         tabScroll.post { tabList.getChildAt(TabGroups.rowShowing(renderedRows, activeIndex))?.let { scrollTabIntoView(it) } }
@@ -803,6 +813,45 @@ class MainActivity : Activity() {
                 // Grouped tabs are indented under their header; a gap separates the pinned tabs from the rest.
                 if (tab.group != null && !iconOnly) marginStart = dp(GROUP_INDENT_DP)
                 bottomMargin = dp(if (lastPinned) PINNED_GAP_DP else 1)
+            }
+        }
+    }
+
+    /**
+     * The row after the last tab that opens a new tab, like the + in the list's header. It looks like a tab row but
+     * cannot be dragged or swiped; a tab dropped on it lands at the end of the list.
+     */
+    private fun newTabRow(): View {
+        val iconOnly = tabDisplay == TabDisplay.ICON
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = if (iconOnly) Gravity.CENTER else Gravity.CENTER_VERTICAL
+            minimumHeight = dp(tabRowDp())
+            setPadding(dp(if (iconOnly) 0 else 8), 0, dp(if (iconOnly) 0 else 8), 0)
+            background = rippleBackground()
+            contentDescription = getString(R.string.new_tab_at_end)
+            tooltipText = withShortcut(getString(R.string.new_tab), ShortcutAction.NEW_TAB)
+            addView(TextView(context).apply {
+                text = "+"
+                textSize = 14f
+                gravity = Gravity.CENTER
+                setTextColor(Palette.MUTED)
+                minWidth = dp(TAB_ICON_DP)
+                minHeight = dp(TAB_ICON_DP)
+            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+            if (!iconOnly) {
+                addView(TextView(context).apply {
+                    text = getString(R.string.new_tab)
+                    textSize = 13f
+                    setSingleLine()
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextColor(Palette.MUTED)
+                    setPadding(dp(8), 0, 0, 0)
+                }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            }
+            setOnClickListener {
+                closeSidebarIfCompact()
+                newTab()
             }
         }
     }
@@ -1009,7 +1058,8 @@ class MainActivity : Activity() {
         tabHeaderLabel.visibility = if (iconOnly) View.GONE else View.VISIBLE
         sidebarHandle.visibility = if (iconOnly || sidebar.visibility != View.VISIBLE) View.GONE else View.VISIBLE
         // The rail is exactly one touch target wide, so its rows take the full width.
-        tabList.setPadding(dp(if (iconOnly) 0 else 4), 0, dp(if (iconOnly) 0 else 4), dp(12))
+        tabList.setPadding(dp(if (iconOnly) 0 else 4), 0, dp(if (iconOnly) 0 else 4), 0)
+        tabListEnd.setPadding(dp(if (iconOnly) 0 else 4), 0, dp(if (iconOnly) 0 else 4), dp(12))
     }
 
     /** The tab's favicon, or a letter badge until the page has sent one. */
