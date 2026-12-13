@@ -86,6 +86,8 @@ import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.PopupWindow
 import android.widget.ProgressBar
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -196,6 +198,9 @@ class MainActivity : Activity() {
     /** When the user last pressed a key; link hints can only open tabs right after. */
     private var lastKeyPress = 0L
 
+    /** The sections picked for the export in progress, while the system file picker is open. */
+    private var exportSections: Set<BackupSection> = BackupSection.entries.toSet()
+
     /** Tooltips that show the current shortcut, refreshed when the keymap changes. */
     private val shortcutHints = mutableListOf<() -> Unit>()
 
@@ -305,7 +310,7 @@ class MainActivity : Activity() {
         if (requestCode == REQUEST_EXPORT_SETTINGS || requestCode == REQUEST_IMPORT_SETTINGS) {
             val uri = data?.data
             if (resultCode == RESULT_OK && uri != null) {
-                if (requestCode == REQUEST_EXPORT_SETTINGS) writeSettings(uri) else readSettings(uri)
+                if (requestCode == REQUEST_EXPORT_SETTINGS) writeBackup(uri, exportSections) else readBackup(uri)
             }
             return
         }
@@ -2741,19 +2746,36 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
-    // ---- Settings export / import --------------------------------------------------------
+    // ---- Backup export / import ----------------------------------------------------------
 
-    /** Asks where to save the shortcuts and stars as a file (the result arrives in [onActivityResult]). */
-    private fun exportSettings() {
-        val name = "ws-settings-" + SimpleDateFormat("yyyyMMdd", Locale.US).format(Date()) + ".json"
-        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
-            .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType(SettingsBackup.MIME_TYPE)
-            .putExtra(Intent.EXTRA_TITLE, name)
-        startDocumentPicker(intent, REQUEST_EXPORT_SETTINGS)
+    /** Asks which sections to export, then where to save the file (the result arrives in [onActivityResult]). */
+    private fun exportBackup() {
+        val boxes = BackupSection.entries.associateWith { section ->
+            CheckBox(this).apply {
+                text = getString(section.labelRes)
+                isChecked = true
+                minHeight = dp(TOUCH_TARGET_DP)
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.export_title))
+            .setView(ScrollView(this).apply { addView(form(*boxes.values.toTypedArray())) })
+            .setPositiveButton(getString(R.string.export_button)) { _, _ ->
+                val selected = boxes.filterValues { it.isChecked }.keys
+                if (selected.isEmpty()) return@setPositiveButton
+                exportSections = selected
+                val name = "ws-backup-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date()) + ".json"
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(Backup.MIME_TYPE)
+                    .putExtra(Intent.EXTRA_TITLE, name)
+                startDocumentPicker(intent, REQUEST_EXPORT_SETTINGS)
+            }
+            .setNegativeButton(getString(R.string.cancel), null)
+            .show()
     }
 
-    private fun importSettings() {
+    private fun importBackup() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
             // Files from chat apps or Drive are often typed text/plain or octet-stream rather than JSON.
@@ -2770,30 +2792,175 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun writeSettings(uri: Uri) {
-        val json = SettingsBackup(keymap, starStore.load()).encode()
-        val written = runCatching {
-            contentResolver.openOutputStream(uri, "wt")?.use { it.write(json.toByteArray()) } != null
-        }.getOrDefault(false)
-        toast(getString(if (written) R.string.settings_exported else R.string.settings_file_failed))
+    /**
+     * Writes the chosen sections to [uri]. What lives in memory or SharedPreferences is read here; the history,
+     * user scripts and the write itself run on the history thread, since the history is only read there.
+     */
+    private fun writeBackup(uri: Uri, sections: Set<BackupSection>) {
+        val open = snapshot()
+        // The list may hold an older copy of the open session; the file should have what is on screen.
+        val named = sessionStore.listNamed().let { if (open.name != null) Session.upsert(it, open) else it }
+        val base = Backup(
+            exportedAt = System.currentTimeMillis(),
+            appVersion = packageInfo().versionName,
+            settings = currentAppSettings(),
+            keymap = keymap,
+            stars = starStore.load(),
+            sessions = SessionsBackup(open, named),
+        )
+        val resolver = contentResolver
+        historyStore.load { visits ->
+            val written = runCatching {
+                val backup = Backup(
+                    base.exportedAt, base.appVersion, base.settings, base.keymap, base.stars, base.sessions,
+                    userScripts = userScriptStore.backups(),
+                    history = visits,
+                ).only(sections)
+                resolver.openOutputStream(uri, "wt")?.use { it.write(backup.encode().toByteArray()) } != null
+            }.getOrDefault(false)
+            runOnUiThread {
+                if (!isDestroyed) toast(getString(if (written) R.string.settings_exported else R.string.settings_file_failed))
+            }
+        }
     }
 
-    /** Reads an exported file and, after asking, replaces the current shortcuts and stars with it. */
-    private fun readSettings(uri: Uri) {
-        val backup = runCatching {
-            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("cannot open $uri")
-            require(bytes.size <= MAX_SETTINGS_BYTES) { "file too large" }
-            SettingsBackup.decode(String(bytes))
-        }.getOrElse {
-            toast(getString(R.string.settings_not_valid))
-            return
+    /** The app-wide settings; sidebar ones the user never changed are left out so the other device keeps its defaults. */
+    private fun currentAppSettings() = AppSettings(
+        desktopMode = desktopMode,
+        fullscreen = fullscreen,
+        sidebarVisible = if (prefs.contains(KEY_SIDEBAR)) prefs.getBoolean(KEY_SIDEBAR, true) else null,
+        sidebarVisibleCompact = if (prefs.contains(KEY_SIDEBAR_COMPACT)) prefs.getBoolean(KEY_SIDEBAR_COMPACT, false) else null,
+        sidebarWidthDp = if (prefs.contains(KEY_SIDEBAR_WIDTH)) prefs.getInt(KEY_SIDEBAR_WIDTH, SidebarWidth.DEFAULT_DP) else null,
+        historyRetention = historyRetention(),
+        termuxPlacement = termuxPlacement(),
+    )
+
+    /** Reads and checks a backup off the main thread, then lets the user pick what to import. */
+    private fun readBackup(uri: Uri) {
+        val resolver = contentResolver
+        try {
+            io.execute {
+                val result = runCatching {
+                    val bytes = resolver.openInputStream(uri)?.use { Backup.readAtMost(it, Backup.MAX_BYTES) } ?: error("cannot open $uri")
+                    bytes?.let { Backup.decode(String(it)) }
+                }
+                runOnUiThread {
+                    if (isDestroyed) return@runOnUiThread
+                    val backup = result.getOrNull()
+                    when {
+                        result.exceptionOrNull() is IllegalArgumentException -> toast(getString(R.string.settings_not_valid))
+                        result.isFailure -> toast(getString(R.string.settings_file_failed))
+                        backup == null -> toast(getString(R.string.backup_too_large, Backup.MAX_BYTES shr 20))
+                        backup.sections.isEmpty() -> toast(getString(R.string.backup_empty))
+                        else -> importBackupDialog(backup)
+                    }
+                }
+            }
+        } catch (e: RejectedExecutionException) {
+            toast(getString(R.string.settings_file_failed))
         }
-        confirm(resources.getQuantityString(R.plurals.import_settings_confirm, backup.stars.size, backup.stars.size)) {
-            updateKeymap(backup.keymap)
-            starStore.save(backup.stars)
-            refreshLists()
-            toast(getString(R.string.settings_imported))
+    }
+
+    /** Shows what the file holds; each section can be ticked and, where it makes sense, merged or replaced. */
+    private fun importBackupDialog(backup: Backup) {
+        val info = listOfNotNull(
+            backup.exportedAt?.let { getString(R.string.backup_info, formatTime(it), backup.appVersion ?: "-") },
+            getString(R.string.backup_newer).takeIf { backup.newerVersion },
+            backup.unreadable.takeIf { it.isNotEmpty() }
+                ?.let { s -> getString(R.string.backup_unreadable, s.joinToString { getString(it.labelRes) }) },
+        )
+        val views = mutableListOf<View>()
+        val choices = backup.sections.associateWith { section ->
+            val label = getString(R.string.backup_section_count, getString(section.labelRes), backup.count(section) ?: 0)
+            val box = CheckBox(this).apply {
+                text = label
+                isChecked = true
+                minHeight = dp(TOUCH_TARGET_DP)
+            }
+            views += box
+            val modes = section.modes.associateWith { mode ->
+                RadioButton(this).apply {
+                    id = View.generateViewId()
+                    text = getString(mode.labelRes)
+                    isChecked = mode == section.defaultMode
+                    minHeight = dp(TOUCH_TARGET_DP)
+                }
+            }
+            if (modes.size > 1) {
+                val group = RadioGroup(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(dp(GROUP_INDENT_DP * 2), 0, 0, 0)
+                    modes.values.forEach { addView(it) }
+                }
+                box.setOnCheckedChangeListener { _, checked -> modes.values.forEach { it.isEnabled = checked } }
+                views += group
+            } else {
+                views += TextView(this).apply {
+                    text = getString(R.string.backup_replaces)
+                    setPadding(dp(GROUP_INDENT_DP * 2), 0, 0, dp(8))
+                }
+            }
+            box to modes
         }
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.import_title))
+            .apply { if (info.isNotEmpty()) setMessage(info.joinToString("\n")) }
+            .setView(ScrollView(this).apply { addView(form(*views.toTypedArray())) })
+            .setPositiveButton(getString(R.string.import_button)) { _, _ ->
+                val picked = choices.filterValues { (box, _) -> box.isChecked }
+                    .mapValues { (_, choice) -> choice.second.entries.first { it.value.isChecked }.key }
+                val replaced = picked.filterValues { it == ImportMode.REPLACE }.keys
+                when {
+                    picked.isEmpty() -> Unit
+                    replaced.isEmpty() -> applyBackup(backup, picked)
+                    else -> confirm(getString(R.string.import_replace_confirm, replaced.joinToString { getString(it.labelRes) })) {
+                        applyBackup(backup, picked)
+                    }
+                }
+            }
+            .setNegativeButton(getString(R.string.cancel), null)
+            .show()
+    }
+
+    /** Imports the picked sections in [BackupSection] order, each the way [BackupMerge] describes. */
+    private fun applyBackup(backup: Backup, picked: Map<BackupSection, ImportMode>) {
+        for ((section, mode) in picked.entries.sortedBy { it.key.ordinal }) {
+            when (section) {
+                BackupSection.SETTINGS -> backup.settings?.let { applyAppSettings(it) }
+                BackupSection.SHORTCUTS -> backup.keymap?.let { updateKeymap(it) }
+                BackupSection.STARS -> backup.stars?.let { starStore.save(BackupMerge.stars(starStore.load(), it, mode)) }
+                BackupSection.SESSIONS -> backup.sessions?.let {
+                    val imported = it.toImport(getString(R.string.imported_session_name, formatTime(it.current?.savedAt ?: System.currentTimeMillis())))
+                    sessionStore.replaceNamed(BackupMerge.sessions(sessionStore.listNamed(), imported, mode))
+                }
+                BackupSection.USER_SCRIPTS -> backup.userScripts?.let {
+                    val plan = BackupMerge.userScripts(userScriptStore.backups(), it, mode)
+                    plan.write.forEach { s -> userScriptStore.restore(s) }
+                    plan.delete.forEach { id -> userScriptStore.delete(id) }
+                }
+                BackupSection.HISTORY -> backup.history?.let { historyStore.import(it, mode) }
+            }
+        }
+        refreshLists()
+        toast(getString(R.string.settings_imported))
+    }
+
+    /** Applies the settings the file has, leaving the others as they are. */
+    private fun applyAppSettings(settings: AppSettings) {
+        settings.desktopMode?.takeIf { it != desktopMode }?.let { setDesktopMode(it) }
+        settings.fullscreen?.let { setFullscreen(it) }
+        prefs.edit().apply {
+            settings.sidebarVisible?.let { putBoolean(KEY_SIDEBAR, it) }
+            settings.sidebarVisibleCompact?.let { putBoolean(KEY_SIDEBAR_COMPACT, it) }
+            settings.sidebarWidthDp?.let { putInt(KEY_SIDEBAR_WIDTH, it) }
+            settings.historyRetention?.let { putString(KEY_HISTORY_RETENTION, it.name) }
+            settings.termuxPlacement?.let { putString(KEY_TERMUX_PLACEMENT, it.name) }
+        }.apply()
+        settings.historyRetention?.let {
+            historyStore.retention = it
+            historyStore.prune()
+        }
+        applySidebar()
     }
 
     private fun updateKeymap(updated: Keymap) {
@@ -3367,8 +3534,8 @@ class MainActivity : Activity() {
         addTermuxPlacementMenu(menu)
         menu.add(withShortcut(getString(R.string.shortcut_settings), ShortcutAction.SHOW_SHORTCUTS))
             .setOnMenuItemClickListener { shortcutSettings(); true }
-        menu.add(getString(R.string.export_settings)).setOnMenuItemClickListener { exportSettings(); true }
-        menu.add(getString(R.string.import_settings)).setOnMenuItemClickListener { importSettings(); true }
+        menu.add(getString(R.string.export_settings)).setOnMenuItemClickListener { exportBackup(); true }
+        menu.add(getString(R.string.import_settings)).setOnMenuItemClickListener { importBackup(); true }
         menu.add(getString(R.string.about)).setOnMenuItemClickListener { aboutDialog(); true }
         popup.show()
     }
@@ -3524,7 +3691,6 @@ class MainActivity : Activity() {
         const val BUILTIN_SCRIPT_DIR = "userscripts"
         const val IO_THREADS = 4
         val EARLY_RUN_AT = setOf(RunAt.DOCUMENT_START, RunAt.DOCUMENT_END)
-        const val MAX_SETTINGS_BYTES = 1 shl 20
         const val MAX_CLOSED_TABS = 25
         const val LINK_CLICK_WINDOW_MS = 1500L
         const val STRIPE_COLOR = 0x0DFFFFFF

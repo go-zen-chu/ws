@@ -104,12 +104,28 @@
     <string name="unpin_tab">Unpin tab</string>
     <string name="shortcut_column_action">Action</string>
     <string name="shortcut_column_keys">Keys</string>
-    <string name="export_settings">Export settings</string>
-    <string name="import_settings">Import settings</string>
-    <string name="settings_exported">Settings exported</string>
-    <string name="settings_imported">Settings imported</string>
-    <string name="settings_not_valid">This is not a ws settings file</string>
+    <string name="export_settings">Export data…</string>
+    <string name="import_settings">Import data…</string>
+    <string name="settings_exported">Exported</string>
+    <string name="settings_imported">Imported</string>
+    <string name="settings_not_valid">This is not a ws backup file, or it is broken</string>
     <string name="settings_file_failed">Could not save or open the file</string>
+    <string name="export_title">Export to a file</string>
+    <string name="export_button">Export…</string>
+    <string name="import_title">Import from a file</string>
+    <string name="import_button">Import</string>
+    <string name="backup_settings">App settings</string>
+    <string name="import_merge">Merge</string>
+    <string name="import_replace">Replace</string>
+    <string name="backup_section_count">%1$s (%2$d)</string>
+    <string name="backup_info">Exported %1$s from ws %2$s</string>
+    <string name="backup_newer">This file is from a newer ws: parts this version does not know are skipped.</string>
+    <string name="backup_unreadable">Could not be read and skipped: %1$s</string>
+    <string name="backup_replaces">Replaces yours</string>
+    <string name="import_replace_confirm">Replace your %1$s with the file\'s? What you have now is lost.</string>
+    <string name="imported_session_name">Imported tabs %1$s</string>
+    <string name="backup_too_large">The file is too large (over %1$d MB)</string>
+    <string name="backup_empty">The file has nothing this version can import</string>
     <string name="mode_visual">VISUAL</string>
     <string name="mode_visual_help">f link hints · i insert mode · ? all keys</string>
     <string name="mode_insert">INSERT</string>
@@ -199,10 +215,6 @@
     <plurals name="tab_count">
         <item quantity="one">%d tab</item>
         <item quantity="other">%d tabs</item>
-    </plurals>
-    <plurals name="import_settings_confirm">
-        <item quantity="one">Replace your keyboard shortcuts and stars with the ones in this file (%d star)?</item>
-        <item quantity="other">Replace your keyboard shortcuts and stars with the ones in this file (%d stars)?</item>
     </plurals>
     <string name="history">History</string>
     <string name="show_history">Show history</string>

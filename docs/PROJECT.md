@@ -205,10 +205,14 @@ wide (DeX)                                    compact (phone)
 - When the WebView does not have the focus (e.g. after a toolbar button) and no text field has it, a printable key without Ctrl / Alt / Meta is handed to the WebView while the page is in visual mode, so all the Vim keys work from there. The keymap also has "Link hints" actions (no default) for starting them from anywhere: the app fires a `ws:command` event on the page (`hints` / `hints-new-tab`), and a toast says so if no script handled it
 - Links inside iframes are not labeled
 
-### Settings export / import
+### Backup export / import
 
-- Menu → "Export settings" saves the keyboard shortcuts and stars as a JSON file (`ws-settings-YYYYMMDD.json`, `{"format": "ws-settings", "version": 1, "keymap": {…}, "stars": […]}`) with the system file picker; "Import settings" reads one back and, after asking, replaces both
-- Import rejects files that are not ws settings, drops keys without a modifier and stars that are not http(s), and reads at most 1 MB
+- Menu → "Export data…" asks which sections to include (all by default) and saves them as one JSON file (`ws-backup-YYYYMMDD-HHMM.json`) with the system file picker (SAF), so it can go to Google Drive, Downloads or any other document provider without a Google API or sign-in
+- File: `{"format": "ws-settings", "version": 2, "exportedAt", "appVersion", "settings", "keymap", "stars", "sessions": {"current", "named"}, "userScripts": [{"script", "values"}], "history"}`; each section is optional. Sections use the stored formats (see [Stored data](#stored-data-sharedpreferences-ws)); `settings` is `{"desktopMode", "fullscreen", "sidebarVisible", "sidebarVisibleCompact", "sidebarWidth", "historyRetention", "termuxPlacement"}` (sidebar values the user never changed are left out). Tab groups and colors, text sizes and pins travel inside sessions; the built-in Vim keys' on / off and per-site settings inside user scripts
+- Not exported: cookies and site data, page snapshots, favicons, closed tabs
+- "Import data…" reads a file (at most 32 MB, off the main thread) and lists its sections with counts, the export date and app version. Each can be ticked off; stars, sessions, user scripts and history can be merged (default) or replaced, while settings and shortcuts replace. Any replace asks for confirmation
+- Merge: stars add those the device has by neither id nor URL; sessions keep the newer of each name, and an unnamed open session becomes "Imported tabs <time>"; user scripts take the newer code and the file's on / off, union of approved hosts, values with the file winning per key (built-in scripts keep the app's code; ones the app does not ship are skipped); history adds visits not already there (same URL and time) and is capped and pruned as usual. Replace deletes the device's other items (never built-in scripts). The open tabs are never touched
+- Version 1 files (shortcuts and stars only) still import. Files from a newer version import the sections this version knows and say so; a broken section is skipped and named, and the rest imports. Keys without a modifier and stars, tabs and visits that are not web pages are dropped
 
 ### User scripts
 
@@ -317,7 +321,7 @@ wide (DeX)                                    compact (phone)
 | `InputMode.kt` | `InputMode` (visual / insert / hint), as the Vim keys script reports it |
 | `BuiltinScripts.kt` | `BuiltinScripts`: installs the scripts shipped in `assets/userscripts`, keeps them in step with the app, resets them |
 | `assets/userscripts/vim-keys.user.js` | The built-in Vim keys user script (link hints, scrolling, find, tab keys, modes) |
-| `SettingsBackup.kt` | `SettingsBackup`: the exported settings file (shortcuts and stars) and its validation |
+| `Backup.kt` | `Backup` (the export file, its sections and validation), `BackupSection`, `ImportMode`, `AppSettings`, `SessionsBackup`, `ScriptBackup` and `BackupMerge` (how each section merges or replaces) |
 | `History.kt` | `History`: the back / forward lists shown on long-pressing ← / → |
 | `BrowsingHistory.kt` | `Visit`, `HistoryRetention` (how long visits are kept, 60 days by default), `BrowsingHistory` (what is recorded, merging reloads and redirects, pruning, search, grouping by day) and `HistoryStore` (the history file, read and written on its own thread) |
 | `Omnibox.kt` | `Suggestion` and `Omnibox`: the address bar's suggestions (what was typed, open tabs, history pages) and their ranking |
@@ -452,7 +456,7 @@ scripts/install.sh release      # install the latest GitHub Release as ws
 - [ ] Vim keys: do all keys work on the phone with a Bluetooth keyboard, on DeX and on a Quest? Does a key typed while a toolbar button has the focus reach the page (`forwardToPage`)? Does `j` / `k` scroll the right box on GitHub, Claude and Gmail? Does find (`/`) highlight in the WebView version on the device? Is Esc delivered to the page (not turned into Back) on each device?
 - [ ] Vim keys migration: after updating from a release without it, is "ws Vim keys" installed and on? Does turning it off survive an app update, and does "Reset to default" work?
 - [ ] Mode display: does it appear / disappear with the animation when a Bluetooth keyboard connects / disconnects, on the phone, on DeX (including the DeX keyboard cover or a PC keyboard with DeX for PC) and on a Quest? Does any keyboard-less setup still show it (a device that lists a built-in or receiver as an alphabetic keyboard)?
-- [ ] Settings export / import: does the file picker save to and open from Downloads / Drive?
+- [ ] Backup export / import: does the file picker save to and open from Drive and Downloads? Does a full backup with a large history import in reasonable time, and does each merge / replace do what the dialog says?
 - [ ] User scripts: does installing from Greasy Fork and from raw GitHub links work? Do popular scripts (e.g. ones using `GM_xmlhttpRequest`, `@require` jQuery, menu commands) behave as in Tampermonkey? Is `document-start` early enough for the scripts that use it?
 - [ ] Does the UI switch between English and Japanese with the device language, and does any text overflow in either language?
 - [ ] Open Termux at "Bottom half" on DeX: does Termux open over the bottom half of ws, including when Termux is already running (launch bounds may only apply to a new task)? Does "Right" still open as before?
@@ -473,7 +477,6 @@ scripts/install.sh release      # install the latest GitHub Release as ws
 
 ### User scripts
 
-- [ ] Include user scripts in settings export / import
 - [ ] Check for updates automatically (e.g. once a day, from `@updateURL`)
 - [ ] Run scripts in iframes (needs a per-frame injection the WebView does not offer without AndroidX)
 - [ ] `GM_addValueChangeListener`, `FormData` / `Blob` request bodies, `GM_download`
@@ -482,7 +485,6 @@ scripts/install.sh release      # install the latest GitHub Release as ws
 ### Sessions
 
 - [ ] Also restore WebView back history and scroll position (the snapshot shows the old scroll position, then the page reloads at the top)
-- [ ] Export / import sessions (moving devices, backups)
 - [ ] A note per session (what the work is)
 
 ### Integration
@@ -562,6 +564,7 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 - [x] Customizable keyboard shortcuts
 - [x] Keyboard shortcut settings as a table
 - [x] Export / import settings (shortcuts and stars)
+- [x] Export / import everything (history, sessions, shortcuts, stars, user scripts, settings) with per-section merge / replace
 - [x] Vimium-style link hints (F / Shift+F)
 - [ ] Link hints inside iframes
 - [x] compact (phone width) layout: drawer sidebar, trimmed toolbar
@@ -631,3 +634,4 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-12-13 | The tab search also searches the browsing history, below the open tabs: only once something is typed, one row per URL, not for pages already open, at most 8 rows with "Search all history…" for the rest. History rows get a clock icon, a dimmer title, the visit time and a "History:" screen reader label; tab rows keep their favicon and group bar with "Switch to tab" | One search box finds a page whether it is open or was open before, while switching to an open tab stays the first result. The owner wanted the two kinds clearly apart, so each differs by icon, text and spoken label, not only by section |
 | 2026-12-13 | "Open Termux at" Right / Bottom half (default Right). Bottom half uses `setLaunchBounds` over the bottom half of ws's window, only in freeform (DeX) windows; Right and phone split screen keep `FLAG_ACTIVITY_LAUNCH_ADJACENT` | The owner wanted Termux below ws on DeX. Apps cannot resize their own freeform window, so Termux overlaps ws's lower half rather than ws shrinking. Launch bounds on a phone could open a pop-up window instead of the split, and in split screen Android picks the side, so the setting only applies to DeX. Right keeps today's behaviour so nothing changes for the default |
 | 2026-12-13 | Past pages are found from the address bar instead (replaces the history section of the tab search): typing shows the typed address or search, then open tabs, then history pages, at most 8 rows, in a non-focusable popup under the bar. Tabs switch instead of opening twice; history pages ranked by prefix match, then visits weighted by age, then recency; looked up on the history thread | The owner wants the tab search to stay about open tabs and the address bar to be the one place to reach any page, like Chrome's omnibox. A non-focusable popup keeps typing and the soft keyboard in the bar; an age-weighted visit count is a simple frecency that needs no stored scores |
+| 2026-12-13 | Backup covers history, sessions, shortcuts, stars, user scripts and app settings in one JSON file (same `ws-settings` format, version 2), still through SAF; import picks sections and merges or replaces each (replaces 2026-11-10 "shortcuts and stars only") | The owner wanted everything movable to Drive. SAF reaches Drive with no API key or OAuth. One file with optional top-level sections keeps version 1 files readable and lets newer files skip unknown parts. Merge is the default where both sides can hold different items; settings and shortcuts are single values, so they replace |
