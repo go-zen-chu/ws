@@ -39,6 +39,8 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.text.format.DateFormat
+import android.text.format.DateUtils
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
@@ -88,11 +90,14 @@ import android.window.OnBackInvokedDispatcher
 import java.io.File
 import java.net.URISyntaxException
 import java.text.SimpleDateFormat
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Collections
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.RejectedExecutionException
 import kotlin.math.abs
 
@@ -111,6 +116,8 @@ class MainActivity : Activity() {
     private lateinit var userScriptInstaller: UserScriptInstaller
     private lateinit var keyboardWatcher: KeyboardWatcher
     private lateinit var httpFetcher: HttpFetcher
+    private lateinit var historyIo: ScheduledExecutorService
+    private lateinit var historyStore: HistoryStore
 
     /** Network and file work for user scripts (installing, GM_xmlhttpRequest). */
     private val io: ExecutorService = Executors.newFixedThreadPool(IO_THREADS)
@@ -194,6 +201,8 @@ class MainActivity : Activity() {
         faviconStore = FaviconStore(this)
         snapshotIo = Executors.newSingleThreadExecutor()
         snapshotStore = PageSnapshotStore(this, snapshotIo)
+        historyIo = Executors.newSingleThreadScheduledExecutor()
+        historyStore = HistoryStore(File(filesDir, HISTORY_FILE), historyIo, System::currentTimeMillis, historyRetention())
         keymap = keymapStore.load()
         val webViewUserAgent = defaultUserAgent
         httpFetcher = UrlConnectionFetcher(WebViewCookieJar()) { userAgent() ?: webViewUserAgent }
@@ -244,6 +253,7 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        historyStore.prune()
         tabs.forEach { it.webView?.onResume() }
     }
 
@@ -251,6 +261,7 @@ class MainActivity : Activity() {
         persist()
         saveSnapshot()
         CookieManager.getInstance().flush()
+        historyStore.flush()
         tabs.forEach { it.webView?.onPause() }
         super.onStop()
     }
@@ -260,6 +271,7 @@ class MainActivity : Activity() {
         tabs.forEach { destroyWebView(it) }
         io.shutdownNow()
         snapshotIo.shutdown()
+        historyIo.shutdown()
         super.onDestroy()
     }
 
@@ -1522,6 +1534,150 @@ class MainActivity : Activity() {
         input.requestFocus()
     }
 
+    // ---- Browsing history ---------------------------------------------------------------
+
+    private fun historyRetention(): HistoryRetention = HistoryRetention.decode(prefs.getString(KEY_HISTORY_RETENTION, null))
+
+    /** The history entries of ⋮: show it, how long it is kept, and clearing it. */
+    private fun addHistoryMenu(menu: Menu) {
+        menu.addSubMenu(getString(R.string.history)).apply {
+            add(withShortcut(getString(R.string.show_history), ShortcutAction.SHOW_HISTORY)).setOnMenuItemClickListener { historyDialog(); true }
+            add(getString(R.string.keep_history_menu, retentionLabel(historyRetention()))).setOnMenuItemClickListener { historyRetentionDialog(); true }
+            add(getString(R.string.clear_history)).setOnMenuItemClickListener { clearHistoryDialog(); true }
+        }
+    }
+
+    /** Lists the visited pages by day, newest first, with a search box; picking one opens it in the current tab. */
+    private fun historyDialog() {
+        val input = dialogInput(getString(R.string.search_tabs_hint), "")
+        val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        var visits: List<Visit>? = null
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(withShortcut(getString(R.string.history), ShortcutAction.SHOW_HISTORY))
+            .setView(form(input, ScrollView(this).apply { addView(results) }))
+            .setNegativeButton(getString(R.string.close), null)
+            .setNeutralButton(getString(R.string.clear_history)) { _, _ -> clearHistoryDialog() }
+            .create()
+        fun note(text: String) = TextView(this).apply {
+            this.text = text
+            setTextColor(Palette.MUTED)
+            setPadding(dp(10), dp(12), dp(10), dp(12))
+        }
+        fun render() {
+            results.removeAllViews()
+            val all = visits ?: return
+            val query = input.text.toString()
+            val found = BrowsingHistory.search(all, query)
+            if (found.isEmpty()) results.addView(note(getString(if (query.isBlank()) R.string.no_history else R.string.no_matching_history)))
+            val zone = ZoneId.systemDefault()
+            BrowsingHistory.byDay(found.take(HISTORY_SHOWN), zone).forEach { (day, dayVisits) ->
+                results.addView(sectionLabel(dayLabel(day, zone)))
+                dayVisits.forEach { visit ->
+                    val subtitle = "${DateFormat.getTimeFormat(this).format(Date(visit.time))} · ${visit.url}"
+                    results.addView(listRow(visit.label(), subtitle, {
+                        dialog.dismiss()
+                        openVisit(visit, newTab = false)
+                    }, {
+                        visitActions(visit, onOpen = dialog::dismiss) {
+                            visits = visits?.filter { it.id != visit.id }
+                            render()
+                        }
+                    }))
+                }
+            }
+            if (found.size > HISTORY_SHOWN) results.addView(note(getString(R.string.history_more, found.size - HISTORY_SHOWN)))
+        }
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) = render()
+        })
+        historyStore.load { loaded ->
+            mainExecutor.execute {
+                visits = loaded
+                render()
+            }
+        }
+        dialog.show()
+        input.requestFocus()
+    }
+
+    /** Open, open in a new tab, copy or delete a visit; [onOpen] runs before a page opens, [onDelete] after deleting. */
+    private fun visitActions(visit: Visit, onOpen: () -> Unit, onDelete: () -> Unit) {
+        val actions = arrayOf(getString(R.string.open), getString(R.string.open_in_new_tab), getString(R.string.copy_link), getString(R.string.delete))
+        AlertDialog.Builder(this)
+            .setTitle(visit.label())
+            .setItems(actions) { _, which ->
+                when (which) {
+                    0, 1 -> {
+                        onOpen()
+                        openVisit(visit, newTab = which == 1)
+                    }
+                    2 -> copyToClipboard(visit.url)
+                    3 -> {
+                        historyStore.delete(visit.id)
+                        onDelete()
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun openVisit(visit: Visit, newTab: Boolean) {
+        val current = activeTab
+        if (newTab || current == null) newTab(visit.url, visit.title, activeIndex + 1) else load(current, visit.url)
+    }
+
+    /** "Today", "Yesterday" or the date, for a day's heading in the history. */
+    private fun dayLabel(day: LocalDate, zone: ZoneId): String {
+        val today = LocalDate.now(zone)
+        return when (day) {
+            today -> getString(R.string.today)
+            today.minusDays(1) -> getString(R.string.yesterday)
+            else -> DateUtils.formatDateTime(
+                this,
+                day.atStartOfDay(zone).toInstant().toEpochMilli(),
+                DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_SHOW_YEAR,
+            )
+        }
+    }
+
+    private fun retentionLabel(retention: HistoryRetention): String =
+        retention.days?.let { resources.getQuantityString(R.plurals.history_days, it, it) } ?: getString(R.string.history_forever)
+
+    /** Picks how long the history is kept; a shorter period deletes the older visits right away. */
+    private fun historyRetentionDialog() {
+        val options = HistoryRetention.entries
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.keep_history))
+            .setSingleChoiceItems(options.map { retentionLabel(it) }.toTypedArray(), options.indexOf(historyRetention())) { dialog, which ->
+                val retention = options[which]
+                prefs.edit().putString(KEY_HISTORY_RETENTION, retention.name).apply()
+                historyStore.retention = retention
+                historyStore.prune()
+                dialog.dismiss()
+            }
+            .setNegativeButton(getString(R.string.cancel), null)
+            .show()
+    }
+
+    /** Deletes the last hour, the last day or all of the history. */
+    private fun clearHistoryDialog() {
+        val ranges = listOf(R.string.clear_last_hour to HOUR_MS, R.string.clear_last_day to 24 * HOUR_MS, R.string.clear_all_time to null)
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.clear_history))
+            .setItems(ranges.map { getString(it.first) }.toTypedArray()) { _, which ->
+                val span = ranges[which].second
+                if (span == null) {
+                    confirm(getString(R.string.clear_all_history_confirm)) { historyStore.clearSince(0) }
+                } else {
+                    historyStore.clearSince(System.currentTimeMillis() - span)
+                }
+            }
+            .setNegativeButton(getString(R.string.cancel), null)
+            .show()
+    }
+
     /** Switches to a tab picked from the tab list; on a phone the drawer gets out of the way. */
     private fun selectTab(index: Int) {
         closeSidebarIfCompact()
@@ -1661,7 +1817,11 @@ class MainActivity : Activity() {
 
         // Also fires for history.pushState, which SPAs like GitHub and Claude use for navigation.
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-            if (url != null) tab.url = url
+            if (url != null) {
+                tab.url = url
+                // The title here may still be the previous page's; the page's own arrives in onReceivedTitle.
+                historyStore.record(tab, url, "")
+            }
             if (tab === activeTab) updateAddress()
             applyPageFixes(view, url)
             persist()
@@ -1673,6 +1833,7 @@ class MainActivity : Activity() {
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
+            if (url != null) historyStore.retitle(tab, url, view.title.orEmpty())
             applyPageFixes(view, url)
             runUserScripts(tab, view, url, RunAt.entries.toSet())
             persist()
@@ -1703,6 +1864,7 @@ class MainActivity : Activity() {
     private inner class TabChromeClient(private val tab: BrowserTab) : WebChromeClient() {
         override fun onReceivedTitle(view: WebView, title: String?) {
             tab.title = title.orEmpty()
+            historyStore.retitle(tab, view.url ?: tab.url, tab.title)
             renderTabs()
             persist()
         }
@@ -2244,6 +2406,7 @@ class MainActivity : Activity() {
                 activate((action.ordinal - ShortcutAction.TAB_1.ordinal).coerceAtMost(tabs.lastIndex))
             ShortcutAction.LAST_TAB -> activate(tabs.lastIndex)
             ShortcutAction.SEARCH_TABS -> searchTabsDialog()
+            ShortcutAction.SHOW_HISTORY -> historyDialog()
             ShortcutAction.TOGGLE_PIN -> activeTab?.let { togglePin(it) }
             ShortcutAction.FOCUS_ADDRESS -> focusAddress()
             ShortcutAction.RELOAD -> reload()
@@ -2934,6 +3097,7 @@ class MainActivity : Activity() {
                 .setOnMenuItemClickListener { setTextZoom { TextZoom.DEFAULT }; true }
         }
         addSessionMenu(menu)
+        addHistoryMenu(menu)
         addUserScriptMenu(menu)
         menu.add(withShortcut(getString(R.string.fullscreen), ShortcutAction.TOGGLE_FULLSCREEN)).setCheckable(true).setChecked(fullscreen)
             .setOnMenuItemClickListener { setFullscreen(!fullscreen); true }
@@ -3086,6 +3250,12 @@ class MainActivity : Activity() {
         const val REQUEST_INSTALL_SCRIPT = 4
         const val MAX_SCRIPT_BYTES = 8 shl 20
         const val USER_SCRIPT_DIR = "userscripts"
+        const val HISTORY_FILE = "history.json"
+        const val KEY_HISTORY_RETENTION = "history_retention"
+
+        /** History rows drawn at once; more are reached by searching. */
+        const val HISTORY_SHOWN = 200
+        const val HOUR_MS = 60L * 60 * 1000
         const val BUILTIN_SCRIPT_DIR = "userscripts"
         const val IO_THREADS = 4
         val EARLY_RUN_AT = setOf(RunAt.DOCUMENT_START, RunAt.DOCUMENT_END)

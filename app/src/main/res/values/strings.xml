@@ -200,4 +200,23 @@
         <item quantity="one">Replace your keyboard shortcuts and stars with the ones in this file (%d star)?</item>
         <item quantity="other">Replace your keyboard shortcuts and stars with the ones in this file (%d stars)?</item>
     </plurals>
+    <string name="history">History</string>
+    <string name="show_history">Show history</string>
+    <string name="keep_history">Keep history for</string>
+    <string name="keep_history_menu">Keep history: %1$s</string>
+    <string name="history_forever">Forever</string>
+    <string name="clear_history">Clear history…</string>
+    <string name="clear_last_hour">Last hour</string>
+    <string name="clear_last_day">Last 24 hours</string>
+    <string name="clear_all_time">All time</string>
+    <string name="clear_all_history_confirm">Delete the whole browsing history?</string>
+    <string name="no_history">No history yet. Pages you open are kept on this device only.</string>
+    <string name="no_matching_history">No matching pages</string>
+    <string name="history_more">%1$d more. Search to find them.</string>
+    <string name="today">Today</string>
+    <string name="yesterday">Yesterday</string>
+    <plurals name="history_days">
+        <item quantity="one">%d day</item>
+        <item quantity="other">%d days</item>
+    </plurals>
 </resources>
