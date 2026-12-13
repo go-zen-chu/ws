@@ -215,7 +215,8 @@
     <plurals name="history_days">
         <item quantity="other">%d 日</item>
     </plurals>
-    <string name="search_all_history">すべての履歴を検索…</string>
+    <string name="omnibox_go">このアドレスを開く</string>
+    <string name="omnibox_search">ウェブで検索</string>
     <string name="switch_to_tab">タブに切り替え</string>
     <string name="open_tab_description">開いているタブ: %1$s</string>
     <string name="history_visit_description">履歴: %1$s、%2$s に閲覧、%3$s</string>

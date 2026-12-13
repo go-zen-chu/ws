@@ -23,6 +23,9 @@ object UrlInput {
         if (SCHEME.containsMatchIn(s) && !s.contains(' ')) return s
         return SEARCH_URL + URLEncoder.encode(s, "UTF-8")
     }
+
+    /** Whether [url] (from [resolve]) is a web search rather than an address. */
+    fun isSearch(url: String): Boolean = url.startsWith(SEARCH_URL)
 }
 
 object UserAgent {
