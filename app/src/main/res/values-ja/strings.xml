@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="new_tab">新しいタブ</string>
-    <string name="new_tab_at_end">一覧の最後に新しいタブ</string>
     <string name="address_hint">URL または検索</string>
     <string name="sidebar">タブ</string>
     <string name="back">戻る</string>

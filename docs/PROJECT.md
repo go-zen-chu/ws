@@ -37,11 +37,11 @@ wide (DeX)                                    compact (phone)
 ┌──────────────────────────────────────┐      ┌───────────────────┐
 │ ☰ ← → ⟳ [ address bar  ] ★ ⛶ >_ ⋮    │      │ ☰ [address] ★ >_ ⋮│
 ├────────┬─────────────────────────────┤      ├───────────────────┤
-│Tabs ▾ +│                             │      │┌──────┐           │
+│Tabs   ⌕│                             │      │┌──────┐           │
 │ pinned │   WebView / Home            │      ││Tabs  │  WebView  │
 │▾ Group │                             │      ││      │           │
 │   tab  │                             │      │└──────┘ (overlay) │
-│ tab    │                             │      └───────────────────┘
+│ + New  │                             │      └───────────────────┘
 └────────┴─────────────────────────────┘
 ```
 
@@ -49,14 +49,14 @@ wide (DeX)                                    compact (phone)
 - ★ at the top right opens the stars; sessions, keyboard shortcuts and the other settings are in the menu ⋮
 - wide: the sidebar sits beside the content (its visibility is remembered)
 - Drag the sidebar's right edge to resize it (touch and mouse; on DeX the pointer becomes a left-right arrow). The grab strip straddles the edge (`SidebarEdge`): 12dp into the sidebar and 8dp over the page on wide windows, 24dp over the dim area on phones, above the tab rows so a row's swipe never takes it. A grip (a short bar) in the middle of the edge shows where to grab, and the tooltip explains it; the edge and grip turn blue while hovered. From the moment the edge is grabbed until release, the edge thickens to 6dp in a brighter blue, the sidebar gets a blue tint and a 2dp outline, a label beside the edge shows the width in dp (with "min" / "max" at a bound), and touch gives a short vibration. Double-tap (double-click) the edge to go back to the default width (184dp). The width is 120dp and up (at most 60% of the window on wide, 85% on compact, and 560dp) and is shared by wide and compact
-- compact: the sidebar is a drawer over the content and starts hidden. The content behind it is dimmed; tapping it closes the drawer. Picking a tab or pressing + closes it too. The back / forward / full-screen buttons are hidden (back is a gesture, full screen is in the menu)
+- compact: the sidebar is a drawer over the content and starts hidden. The content behind it is dimmed; tapping it closes the drawer. Picking a tab or pressing "+ New tab" closes it too. The back / forward / full-screen buttons are hidden (back is a gesture, full screen is in the menu)
 - The sidebar's visibility is remembered separately for wide and compact
 - A tab with nothing open is "Home" (stars, resume a session, tips)
 
 ### Tabs
 
-- Tabs are a **vertical list** in the sidebar, with search (magnifier) and new tab (+) at its top. It scrolls to keep the active tab in view
-- **New tab row**: the list ends with a "+ New tab" row (icon only on the icon rail), as tall as the tab rows, that opens a new tab at the end like + / Ctrl+T. It is not a tab: it cannot be dragged, swiped or grouped with, and a tab dropped on it moves to the end. It sits outside the tab rows' container (`tabListEnd`) so drag and drop still maps one child per row. The header's + stays, since it is always in view while the end of a long list is not
+- Tabs are a **vertical list** in the sidebar, with search (magnifier) at its top. It scrolls to keep the active tab in view
+- **New tab row**: the list ends with a "+ New tab" row (icon only on the icon rail), as tall as the tab rows, that opens a new tab at the end like Ctrl+T; it is the list's only + button. It is not a tab: it cannot be dragged, swiped or grouped with, and a tab dropped on it moves to the end. It sits outside the tab rows' container (`tabListEnd`) so drag and drop still maps one child per row.
 - **Move**: long-press a tab and drag it up or down (touch or mouse). A blue line shows where it will land, and the list scrolls at its edges. Releasing without moving opens the tab menu (right-click opens it directly)
 - **Swipe to close**: drag a tab to the left (touch or mouse) and it slides over a red trash. Once the trash is fully shown (40% of the row, or the whole trash on the icon rail) it lights up with a tick, and releasing closes the tab (Ctrl+Shift+T reopens it); released earlier, the row springs back. Tab rows have no ×, so this, Ctrl+W and the tab menu's Close are how tabs close. Only a drag that first moves mostly left swipes, so scrolling the list and long-press dragging work as before. Pinned tabs are not swiped (`TabSwipe`)
 - **Tab menu**: pin / unpin, add to group (new or existing) / remove from group, tab display, close
@@ -596,3 +596,4 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-12-12 | Phone tab rows and group headers are 40dp (48dp before) and have no ×; a "Close tab" accessibility action on every row keeps closing reachable for screen readers. ATF holds only the tab list to 40dp / 32dp | The owner found 48dp rows too big on the phone too, and swiping left already closes tabs there, so × only took width from the title. 40dp stays well above WCAG 2.5.8's 24px; the rest of the screen keeps 48dp |
 | 2026-12-13 | No × on tab rows on DeX either | The owner closes tabs with Ctrl+W (or `x`), the right-click menu or a swipe, so × only took width from the title. The "Close tab" accessibility action and the menu's Close keep closing reachable |
 | 2026-12-13 | Add a "+ New tab" row after the last tab and keep the header's + | Like Chrome's and Arc's vertical tabs, the place to add a tab is where it will appear. The header + stays reachable when the end of a long list is scrolled away |
+| 2026-12-13 | Remove the + from the tab list's header; the "+ New tab" row at the end of the list and Ctrl+T open new tabs (replaces keeping the header +) | The owner found the header + easy to miss next to the end row, so it only duplicated it |

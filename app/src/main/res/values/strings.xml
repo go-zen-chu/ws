@@ -2,7 +2,6 @@
 <resources>
     <string name="app_name" translatable="false">ws</string>
     <string name="new_tab">New tab</string>
-    <string name="new_tab_at_end">New tab at the end of the list</string>
     <string name="address_hint">URL or search</string>
     <string name="sidebar">Tabs</string>
     <string name="back">Back</string>
