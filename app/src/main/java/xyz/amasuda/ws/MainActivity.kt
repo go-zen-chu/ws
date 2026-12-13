@@ -82,6 +82,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
+import android.widget.PopupWindow
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
@@ -160,6 +161,12 @@ class MainActivity : Activity() {
     private lateinit var tabHeaderLabel: View
     private lateinit var starButton: View
     private lateinit var address: EditText
+
+    /** The address bar's suggestions, shown under it while typing; [selectedSuggestion] is what Enter picks. */
+    private var omnibox: PopupWindow? = null
+    private lateinit var omniboxList: LinearLayout
+    private var suggestions = listOf<Suggestion>()
+    private var selectedSuggestion = 0
     private lateinit var progress: ProgressBar
     private lateinit var sidebar: View
     private lateinit var sidebarHandle: View
@@ -472,13 +479,26 @@ class MainActivity : Activity() {
             setOnEditorActionListener { _, actionId, event ->
                 val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
                 if (actionId == EditorInfo.IME_ACTION_GO || enter) {
-                    navigate(text.toString())
+                    val picked = suggestions.getOrNull(selectedSuggestion)?.takeIf { omnibox?.isShowing == true }
+                    if (picked != null) pickSuggestion(picked) else navigate(text.toString())
                     true
                 } else {
                     false
                 }
             }
+            setOnKeyListener { _, keyCode, event -> suggestionKey(keyCode, event) }
+            setOnFocusChangeListener { _, focused -> if (!focused) hideSuggestions() }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+
+                // Only typing shows suggestions; the bar is filled with the page's URL while it has no focus.
+                override fun afterTextChanged(s: Editable?) {
+                    if (hasFocus()) updateSuggestions()
+                }
+            })
         }
+        omniboxList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1550,21 +1570,17 @@ class MainActivity : Activity() {
         persist()
     }
 
-    /** Finds open tabs, and below them pages from the browsing history, by title or URL. */
+    /** Finds open tabs by title or URL. */
     private fun searchTabsDialog() {
         val home = getString(R.string.home)
         val input = dialogInput(getString(R.string.search_tabs_hint), "").apply { imeOptions = EditorInfo.IME_ACTION_GO }
         val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        var visits = emptyList<Visit>()
         val dialog = AlertDialog.Builder(this)
             .setTitle(withShortcut(getString(R.string.search_tabs), ShortcutAction.SEARCH_TABS))
             .setView(form(input, ScrollView(this).apply { addView(results) }))
             .setNegativeButton(getString(R.string.close), null)
             .create()
-        fun query() = input.text.toString()
-        fun matches() = TabSearch.filter(tabs.map { it.state() }, query())
-        fun historyMatches() =
-            BrowsingHistory.searchBesideTabs(visits, query(), tabs.map { it.url }.toSet(), HISTORY_IN_TAB_SEARCH)
+        fun matches() = TabSearch.filter(tabs.map { it.state() }, input.text.toString())
         fun open(index: Int) {
             dialog.dismiss()
             activate(index)
@@ -1572,8 +1588,6 @@ class MainActivity : Activity() {
         fun render() {
             results.removeAllViews()
             val found = matches()
-            val history = historyMatches()
-            if (history.isNotEmpty()) results.addView(sectionLabel(getString(R.string.section_tabs)))
             if (found.isEmpty()) {
                 results.addView(TextView(this).apply {
                     text = getString(R.string.no_matching_tabs)
@@ -1581,71 +1595,17 @@ class MainActivity : Activity() {
                     setPadding(dp(10), dp(12), dp(10), dp(12))
                 })
             }
-            found.forEach { i ->
-                val tab = tabs[i]
-                val row = listRow(
-                    tab.label(home),
-                    listOf(getString(R.string.switch_to_tab), tab.url).filter { it.isNotBlank() }.joinToString(" · "),
-                    { open(i) },
-                    highlighted = i == activeIndex,
-                    icon = tabIcon(tab),
-                    description = getString(R.string.open_tab_description, tab.details(home).replace("\n", ", ")),
-                )
-                groups.firstOrNull { it.id == tab.group }?.color?.let { row.background = groupAccent(row.background, it) }
-                results.addView(row)
-            }
-            if (history.isEmpty()) return
-            results.addView(sectionLabel(getString(R.string.history)))
-            history.forEach { visit ->
-                val time = visitTime(visit)
-                results.addView(listRow(
-                    visit.label(),
-                    "$time · ${visit.url}",
-                    {
-                        dialog.dismiss()
-                        openVisit(visit, newTab = false)
-                    },
-                    {
-                        visitActions(visit, onOpen = dialog::dismiss) {
-                            visits = visits.filter { it.id != visit.id }
-                            render()
-                        }
-                    },
-                    icon = historyIcon(),
-                    titleColor = Palette.MUTED,
-                    description = getString(R.string.history_visit_description, visit.label(), time, visit.url),
-                ))
-            }
-            results.addView(listRow(getString(R.string.search_all_history), null, {
-                dialog.dismiss()
-                historyDialog(query())
-            }))
+            found.forEach { i -> results.addView(tabSuggestionRow(tabs[i], highlighted = i == activeIndex) { open(i) }) }
         }
         input.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) = render()
         })
-        // Enter opens the first match, so a few letters and Enter are enough to switch (or to reopen a past page).
+        // Enter opens the first match, so a few letters and Enter are enough to switch.
         input.setOnEditorActionListener { _, _, event ->
-            if (event == null || event.action == KeyEvent.ACTION_DOWN) {
-                val tab = matches().firstOrNull()
-                val visit = historyMatches().firstOrNull()
-                when {
-                    tab != null -> open(tab)
-                    visit != null -> {
-                        dialog.dismiss()
-                        openVisit(visit, newTab = false)
-                    }
-                }
-            }
+            if (event == null || event.action == KeyEvent.ACTION_DOWN) matches().firstOrNull()?.let { open(it) }
             true
-        }
-        historyStore.load { loaded ->
-            mainExecutor.execute {
-                visits = loaded
-                if (dialog.isShowing) render()
-            }
         }
         render()
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
@@ -1667,8 +1627,8 @@ class MainActivity : Activity() {
     }
 
     /** Lists the visited pages by day, newest first, with a search box; picking one opens it in the current tab. */
-    private fun historyDialog(query: String = "") {
-        val input = dialogInput(getString(R.string.search_tabs_hint), query)
+    private fun historyDialog() {
+        val input = dialogInput(getString(R.string.search_tabs_hint), "")
         val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         var visits: List<Visit>? = null
         val dialog = AlertDialog.Builder(this)
@@ -1743,15 +1703,134 @@ class MainActivity : Activity() {
     }
 
     /** When a visit was made: "Today 14:05", "Yesterday 09:30" or the date and time. */
-    private fun visitTime(visit: Visit): String {
+    private fun visitTime(time: Long): String {
         val zone = ZoneId.systemDefault()
-        val day = Instant.ofEpochMilli(visit.time).atZone(zone).toLocalDate()
-        return "${dayLabel(day, zone)} ${DateFormat.getTimeFormat(this).format(Date(visit.time))}"
+        val day = Instant.ofEpochMilli(time).atZone(zone).toLocalDate()
+        return "${dayLabel(day, zone)} ${DateFormat.getTimeFormat(this).format(Date(time))}"
     }
 
-    private fun historyIcon(): View = ImageView(this).apply {
-        setImageResource(R.drawable.ic_history)
+    private fun rowIcon(drawable: Int): View = ImageView(this).apply {
+        setImageResource(drawable)
         layoutParams = LinearLayout.LayoutParams(dp(TAB_ICON_DP), dp(TAB_ICON_DP))
+    }
+
+    // ---- Address bar suggestions ----------------------------------------------------------
+
+    /** Looks up suggestions for what is typed in the address bar off the main thread, then shows them. */
+    private fun updateSuggestions() {
+        val input = address.text.toString()
+        if (input.isBlank()) return hideSuggestions()
+        val states = tabs.map { it.state() }
+        val active = activeIndex
+        historyStore.load { history ->
+            val found = Omnibox.suggest(input, states, active, history, System.currentTimeMillis())
+            mainExecutor.execute {
+                // Typing went on (or the bar was left) meanwhile: a newer lookup is on its way, or none is wanted.
+                if (address.hasFocus() && address.text.toString() == input) showSuggestions(found)
+            }
+        }
+    }
+
+    private fun showSuggestions(found: List<Suggestion>) {
+        if (found.isEmpty()) return hideSuggestions()
+        suggestions = found
+        selectedSuggestion = 0
+        renderSuggestions()
+        val width = maxOf(address.width, dp(OMNIBOX_MIN_WIDTH_DP)).coerceAtMost(window.decorView.width - dp(16))
+        val popup = omnibox ?: PopupWindow(ScrollView(this).apply { addView(omniboxList) }, width, WRAP_CONTENT, false).apply {
+            // Not focusable, so the address bar keeps the focus and the keyboard while the list is shown.
+            inputMethodMode = PopupWindow.INPUT_METHOD_NEEDED
+            isOutsideTouchable = true
+            setBackgroundDrawable(ColorDrawable(Palette.PANEL))
+            elevation = dp(SIDEBAR_ELEVATION_DP).toFloat()
+        }.also { omnibox = it }
+        if (popup.isShowing) popup.update(address, width, WRAP_CONTENT) else popup.showAsDropDown(address)
+    }
+
+    private fun hideSuggestions() {
+        suggestions = emptyList()
+        omnibox?.dismiss()
+    }
+
+    private fun renderSuggestions() {
+        omniboxList.removeAllViews()
+        val typed = address.text.toString().trim()
+        suggestions.forEachIndexed { i, suggestion ->
+            val highlighted = i == selectedSuggestion
+            val pick = { pickSuggestion(suggestion) }
+            omniboxList.addView(when (suggestion) {
+                is Suggestion.Go -> listRow(
+                    typed,
+                    getString(if (suggestion.search) R.string.omnibox_search else R.string.omnibox_go),
+                    pick,
+                    highlighted = highlighted,
+                    icon = rowIcon(if (suggestion.search) R.drawable.ic_search else R.drawable.ic_go),
+                )
+                is Suggestion.OpenTab -> tabSuggestionRow(tabs[suggestion.index], highlighted, pick)
+                is Suggestion.Page -> {
+                    val title = suggestion.title.ifBlank { suggestion.url }
+                    val time = visitTime(suggestion.lastVisit)
+                    listRow(
+                        title,
+                        "$time · ${suggestion.url}",
+                        pick,
+                        highlighted = highlighted,
+                        icon = rowIcon(R.drawable.ic_history),
+                        titleColor = Palette.MUTED,
+                        description = getString(R.string.history_visit_description, title, time, suggestion.url),
+                    )
+                }
+            })
+        }
+    }
+
+    /** An open tab as a search result: its favicon, group color and "Switch to tab", read out as "Open tab: …". */
+    private fun tabSuggestionRow(tab: BrowserTab, highlighted: Boolean, onClick: () -> Unit): View {
+        val home = getString(R.string.home)
+        val row = listRow(
+            tab.label(home),
+            listOf(getString(R.string.switch_to_tab), tab.url).filter { it.isNotBlank() }.joinToString(" · "),
+            onClick,
+            highlighted = highlighted,
+            icon = tabIcon(tab),
+            description = getString(R.string.open_tab_description, tab.details(home).replace("\n", ", ")),
+        )
+        groups.firstOrNull { it.id == tab.group }?.color?.let { row.background = groupAccent(row.background, it) }
+        return row
+    }
+
+    /** Arrow keys, Tab and Esc work the list while it is shown; Enter picks through the editor action. */
+    private fun suggestionKey(keyCode: Int, event: KeyEvent): Boolean {
+        if (omnibox?.isShowing != true || suggestions.isEmpty() || event.action != KeyEvent.ACTION_DOWN) return false
+        val step = when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_DOWN -> 1
+            KeyEvent.KEYCODE_DPAD_UP -> -1
+            KeyEvent.KEYCODE_TAB -> if (event.isShiftPressed) -1 else 1
+            KeyEvent.KEYCODE_ESCAPE -> {
+                hideSuggestions()
+                return true
+            }
+            else -> return false
+        }
+        selectedSuggestion = (selectedSuggestion + step).mod(suggestions.size)
+        renderSuggestions()
+        return true
+    }
+
+    /** Opens what was typed, switches to an open tab (never opening it twice) or loads a history page here. */
+    private fun pickSuggestion(suggestion: Suggestion) {
+        val typed = address.text.toString()
+        hideSuggestions()
+        when (suggestion) {
+            is Suggestion.Go -> navigate(typed)
+            is Suggestion.Page -> navigate(suggestion.url)
+            is Suggestion.OpenTab -> {
+                val index = tabs.indexOfFirst { it.url == suggestion.url }
+                if (index < 0) return navigate(suggestion.url)
+                hideKeyboard()
+                selectTab(index)
+            }
+        }
     }
 
     private fun openVisit(visit: Visit, newTab: Boolean) {
@@ -3387,8 +3466,8 @@ class MainActivity : Activity() {
         /** History rows drawn at once; more are reached by searching. */
         const val HISTORY_SHOWN = 200
 
-        /** History rows shown under the open tabs in the tab search; the rest are in the History dialog. */
-        const val HISTORY_IN_TAB_SEARCH = 8
+        /** The suggestion list is at least this wide, so it stays readable under a narrow address bar on a phone. */
+        const val OMNIBOX_MIN_WIDTH_DP = 320
         const val HOUR_MS = 60L * 60 * 1000
         const val BUILTIN_SCRIPT_DIR = "userscripts"
         const val IO_THREADS = 4

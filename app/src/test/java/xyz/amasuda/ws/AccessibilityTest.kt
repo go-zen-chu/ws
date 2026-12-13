@@ -109,17 +109,33 @@ class AccessibilityTest {
 
     @Test
     @Config(qualifiers = WIDE)
-    fun ifTheTabSearchFindsTabsAndHistory_itShouldHaveNoAccessibilityErrors() {
+    fun ifTheAddressBarSuggestsTabsAndHistory_itShouldHaveNoAccessibilityErrors() {
         seedSession(TabDisplay.ICON_AND_TITLE)
         seedHistory()
         val activity = launch()
-        press(activity, KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
-        val dialog = ShadowDialog.getLatestDialog()
-        assertNotNull("The tab search dialog did not open", dialog)
-        val root = dialog.window!!.decorView
-        findEditText(root)!!.setText("example")
-        waitForText(root, "Kotlin examples")
+        val address = findEditText(activity.window.decorView)!!
+        address.requestFocus()
+        address.setText("example")
+        // The suggestions are looked up on a background thread, so wait for the list.
+        val deadline = System.currentTimeMillis() + 10_000
+        fun list(): View? = windowRoots().lastOrNull { it !== activity.window.decorView && it.isShown }
+        while (list()?.let { showsText(it, "Kotlin examples") } != true && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+            ShadowLooper.idleMainLooper()
+        }
+        val root = list()
+        assertNotNull("The suggestions were not shown", root)
+        assertTrue("The open tab was not suggested", showsText(root!!, "Example"))
+        assertTrue("The history page was not suggested", showsText(root, "Kotlin examples"))
         assertNoAccessibilityErrors(root)
+    }
+
+    /** The root views of every window shown, popups included; Robolectric has no public API for popups any more. */
+    private fun windowRoots(): List<View> {
+        val global = Class.forName("android.view.WindowManagerGlobal")
+        val instance = global.getMethod("getInstance").invoke(null)
+        val views = global.getDeclaredField("mViews").apply { isAccessible = true }.get(instance) as List<*>
+        return views.filterIsInstance<View>()
     }
 
     /** Leaves visits from today and yesterday in the history file, one of them a page no tab has open. */
