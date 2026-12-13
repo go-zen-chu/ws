@@ -84,6 +84,16 @@ wide (DeX)                                    compact (phone)
 - Long-press (or right-click) ← / → to list the tab's pages behind / ahead of the current one, nearest first (up to 20, `History`); picking one jumps straight there with `goBackOrForward`
 - On compact, where those buttons are hidden, the same lists are in the menu ⋮ as "Back to…" / "Forward to…"
 
+### Browsing history
+
+- Every web page (http / https) a tab shows is recorded with its URL, title and time; Home, `about:`, `data:` and other non-web pages are not. SPA navigations (`pushState`) count, since they arrive through `doUpdateVisitedHistory`. The title is filled in when the page reports it
+- A reload of a tab's last page updates that visit (and moves it to the top) instead of adding one, and a page replaced by another page of the same tab within 1.5 s (a redirect) is replaced by it (`BrowsingHistory.record`). The newest 10,000 visits are kept at most
+- **Kept for 60 days** by default; menu ⋮ → History → "Keep history" picks 7 / 30 / 60 / 90 days or forever. Older visits are deleted on every start, before each write and right after a shorter period is picked
+- **History** (menu ⋮ → History → Show history, or Ctrl+H): the visits by day (Today / Yesterday / date), newest first, each with its time and URL, and a search box (every word must appear in the title or URL). Up to 200 rows are drawn; search to reach the rest. Tap a row to open it in the current tab; long-press (right-click) for Open / Open in new tab / Copy link / Delete
+- **Clear history…** (in the dialog and in menu ⋮ → History): the last hour, the last 24 hours or all time (asks first)
+- Ctrl+H is VS Code's Replace on github.dev; ws takes it like Chrome does, and it can be reassigned
+- The history stays on the device; nothing is sent anywhere. There are no address bar suggestions yet, so it is not used there
+
 ### Pull to refresh
 
 - On touch, pulling a page down from its top and releasing past the point where the ⟳ indicator turns blue reloads it (like Chrome on Android). Mouse drags on DeX never pull
@@ -121,6 +131,7 @@ wide (DeX)                                    compact (phone)
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | Tab 1–8 / last tab | Ctrl+1–8 / Ctrl+9 |
 | Search tabs | Ctrl+Shift+A (like Chrome) |
+| History | Ctrl+H (like Chrome) |
 | Pin / unpin tab | none |
 | Address bar | Ctrl+L |
 | Reload | Ctrl+R, F5 |
@@ -302,6 +313,7 @@ wide (DeX)                                    compact (phone)
 | `assets/userscripts/vim-keys.user.js` | The built-in Vim keys user script (link hints, scrolling, find, tab keys, modes) |
 | `SettingsBackup.kt` | `SettingsBackup`: the exported settings file (shortcuts and stars) and its validation |
 | `History.kt` | `History`: the back / forward lists shown on long-pressing ← / → |
+| `BrowsingHistory.kt` | `Visit`, `HistoryRetention` (how long visits are kept, 60 days by default), `BrowsingHistory` (what is recorded, merging reloads and redirects, pruning, search, grouping by day) and `HistoryStore` (the history file, read and written on its own thread) |
 | `ZoomGestures.kt` | `PinchSteps` (pinch → text size steps) and `WheelZoom` (Ctrl + wheel → steps) |
 | `UserScript.kt` | `UserScriptMeta` (the `==UserScript==` block), `RunAt`, `GmApi` (grants, including the explicit-only `WS.*`), `UrlPatterns` (`@match` / `@include`), `UserScript` (an installed script with its requires and resources, `@connect` checks) |
 | `UserScriptStore.kt` | `UserScriptRepository`, `UserScriptStore` (scripts and values as files) and `UserScriptInstaller` (downloads a script with its `@require` / `@resource`) |
@@ -322,9 +334,12 @@ wide (DeX)                                    compact (phone)
 | `desktop_mode` / `fullscreen` | Display settings |
 | `sidebar_visible` / `sidebar_visible_compact` | Sidebar visibility for wide / compact |
 | `sidebar_width` | Sidebar width (dp). Fitted to the window with `SidebarWidth.clamp` when shown |
+| `history_retention` | How long the browsing history is kept: a `HistoryRetention` name (`WEEK`, `MONTH`, `TWO_MONTHS`, `THREE_MONTHS`, `FOREVER`). Missing means `TWO_MONTHS` (60 days) |
 
 Favicons are not in SharedPreferences: they are PNGs in `cacheDir/favicons/` (one per host), which Android may clear at any time; they come back on the next visit.
 Page snapshots are JPEGs in `cacheDir/snapshots/`, named by the SHA-256 of the URL; the file time is the capture time.
+
+The browsing history is `filesDir/history.json`: an array of visits `{"id", "url", "title", "time"}`, newest first. It is read on first use and written on its own thread 3 s after a change (at once when the app goes to the background), to a `.tmp` that is then renamed.
 
 User scripts are not in SharedPreferences either, since they and their `@require`s can be large: `filesDir/userscripts/<id>.json` holds a script (`{"format": "ws-userscript", "version": 1, "source", "requires": [code…], "resources": {name: {"url", "mimeType", "base64"}}, "sourceUrl", "enabled", "approvedHosts", "installedAt", "updatedAt", "builtin"}`; `builtin` is missing in older files and then false) and `<id>.values.json` its `GM_setValue` values. The id is a name-based UUID of `@namespace` + `@name`. Files are written to a `.tmp` and renamed.
 
@@ -431,6 +446,7 @@ scripts/install.sh release      # install the latest GitHub Release as ws
 - [ ] Settings export / import: does the file picker save to and open from Downloads / Drive?
 - [ ] User scripts: does installing from Greasy Fork and from raw GitHub links work? Do popular scripts (e.g. ones using `GM_xmlhttpRequest`, `@require` jQuery, menu commands) behave as in Tampermonkey? Is `document-start` early enough for the scripts that use it?
 - [ ] Does the UI switch between English and Japanese with the device language, and does any text overflow in either language?
+- [ ] Browsing history: are GitHub's SPA navigations and sign-in redirects recorded once each, with the right titles? Does Ctrl+H reach ws on DeX, and is losing VS Code's Replace (Ctrl+H) on github.dev acceptable?
 
 ### DeX / app usability
 
@@ -439,6 +455,7 @@ scripts/install.sh release      # install the latest GitHub Release as ws
 - [ ] Middle-click a tab to close it
 - [ ] Hold the pointer still at the tab list's edge to keep scrolling while dragging (today it scrolls only while the pointer moves)
 - [ ] Open image links (avatars etc.) in a new tab from the long-press menu (only text links today)
+- [ ] Address bar suggestions (from the browsing history and stars)
 - [ ] Switching tabs on compact (swipe or a tab overview)
 - [ ] Replace the character icons with vector icons
 - [ ] Find in page (Ctrl+F clashes with github.dev; needs thought)
@@ -490,6 +507,7 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 
 ### Done
 
+- [x] Browsing history: every visited page kept on the device for 60 days by default (configurable), a History dialog (Ctrl+H) grouped by day with search, open / open in new tab / delete, and Clear history
 - [x] Accessibility checks on every PR (Android Lint + ATF under Robolectric) and the fixes they found: 48dp touch targets, contrast of muted text, labels for × and the drawer scrim, a distinct ★ label, headings, hiding the page behind the phone drawer
 
 - [x] A larger, clearer collapse chevron on group headers
@@ -595,5 +613,6 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-12-12 | The sidebar's resize strip straddles its edge (12dp inside, 8dp past it on wide windows and 24dp on phones) and is a sibling above the sidebar instead of a strip inside it | The strip used to lie only inside the sidebar, so presses on or just past the visible line (where people aim) fell on the page or the drawer's dim area and did nothing; next to the 48dp tab rows of #39 the edge felt harder to catch |
 | 2026-12-12 | Phone tab rows and group headers are 40dp (48dp before) and have no ×; a "Close tab" accessibility action on every row keeps closing reachable for screen readers. ATF holds only the tab list to 40dp / 32dp | The owner found 48dp rows too big on the phone too, and swiping left already closes tabs there, so × only took width from the title. 40dp stays well above WCAG 2.5.8's 24px; the rest of the screen keeps 48dp |
 | 2026-12-13 | No × on tab rows on DeX either | The owner closes tabs with Ctrl+W (or `x`), the right-click menu or a swipe, so × only took width from the title. The "Close tab" accessibility action and the menu's Close keep closing reachable |
+| 2026-12-13 | Browsing history as one JSON file in `filesDir`, read and written on a single background thread with writes batched 3 s, kept 60 days by default (7 / 30 / 60 / 90 days or forever) and capped at 10,000 visits; reloads and redirects within 1.5 s merge into the tab's last visit. Ctrl+H opens it, like Chrome | No dependencies (no Room) and the same "file written aside and renamed" pattern as user scripts; at this size a whole-file rewrite is cheap and simple. Merging per tab keeps sign-in redirect chains and reload-heavy work from flooding the list. Ctrl+H clashes with VS Code's Replace on github.dev, but the owner asked for it and it can be reassigned |
 | 2026-12-13 | Add a "+ New tab" row after the last tab and keep the header's + | Like Chrome's and Arc's vertical tabs, the place to add a tab is where it will appear. The header + stays reachable when the end of a long list is scrolled away |
 | 2026-12-13 | Remove the + from the tab list's header; the "+ New tab" row at the end of the list and Ctrl+T open new tabs (replaces keeping the header +) | The owner found the header + easy to miss next to the end row, so it only duplicated it |

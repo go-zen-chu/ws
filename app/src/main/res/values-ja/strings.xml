@@ -197,4 +197,22 @@
     <plurals name="import_settings_confirm">
         <item quantity="other">キーボードショートカットとスターをこのファイルの内容（スター %d 件）で置き換えますか？</item>
     </plurals>
+    <string name="history">履歴</string>
+    <string name="show_history">履歴を表示</string>
+    <string name="keep_history">履歴の保存期間</string>
+    <string name="keep_history_menu">履歴の保存期間: %1$s</string>
+    <string name="history_forever">無期限</string>
+    <string name="clear_history">履歴を消去…</string>
+    <string name="clear_last_hour">1 時間以内</string>
+    <string name="clear_last_day">24 時間以内</string>
+    <string name="clear_all_time">すべて</string>
+    <string name="clear_all_history_confirm">閲覧履歴をすべて削除しますか？</string>
+    <string name="no_history">履歴はまだありません。開いたページはこの端末内にだけ保存されます。</string>
+    <string name="no_matching_history">一致するページはありません</string>
+    <string name="history_more">ほかに %1$d 件あります。検索して絞り込めます。</string>
+    <string name="today">今日</string>
+    <string name="yesterday">昨日</string>
+    <plurals name="history_days">
+        <item quantity="other">%d 日</item>
+    </plurals>
 </resources>
