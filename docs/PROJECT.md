@@ -64,7 +64,10 @@ wide (DeX)                                    compact (phone)
 - **Tab display** (the tab menu → "Tab display"): icon and title (default) / title only / icon only. Icon only narrows the list to a 48dp rail of icons without × (and without resizing). Saved per session (`tabDisplay`), so each workspace can look different
 - **Icons** are the page's favicon, cached per host in `cacheDir/favicons/<host>.png` (`FaviconStore`) so restored, not-yet-loaded tabs have one. Without one, the host's first letter is shown (⌂ for Home)
 - **Tooltips** show the title and URL, since icon-only tabs hide the title
-- **Search tabs** (the magnifier at the top of the tab list or Ctrl+Shift+A): every word must appear in the title or URL, ignoring case. Enter opens the first match
+- **Search tabs** (the magnifier at the top of the tab list or Ctrl+Shift+A): every word must appear in the title or URL, ignoring case. Enter opens the first match (the first history match when no tab matches)
+  - Under the open tabs, a **History** section lists matching pages from the browsing history (`BrowsingHistory.searchBesideTabs`): newest first, one row per URL, leaving out pages already open in a tab, at most 8, then "Search all history…" opens the History dialog with the same words. It only appears once something is typed
+  - The two kinds look different: tab rows show the tab's favicon, its group's color bar and "Switch to tab"; history rows show a clock icon, a dimmer title and when the page was visited (Today 14:05 …). Screen readers hear "Open tab: …" or "History: …, visited …"
+  - Picking a tab switches to it; picking a history row opens it in the current tab, and long-press (right-click) offers Open / Open in new tab / Copy link / Delete, as in the History dialog
 
 ### Tab groups
 
@@ -92,6 +95,7 @@ wide (DeX)                                    compact (phone)
 - **History** (menu ⋮ → History → Show history, or Ctrl+H): the visits by day (Today / Yesterday / date), newest first, each with its time and URL, and a search box (every word must appear in the title or URL). Up to 200 rows are drawn; search to reach the rest. Tap a row to open it in the current tab; long-press (right-click) for Open / Open in new tab / Copy link / Delete
 - **Clear history…** (in the dialog and in menu ⋮ → History): the last hour, the last 24 hours or all time (asks first)
 - Ctrl+H is VS Code's Replace on github.dev; ws takes it like Chrome does, and it can be reassigned
+- The tab search (Ctrl+Shift+A) also finds history pages (see Tabs)
 - The history stays on the device; nothing is sent anywhere. There are no address bar suggestions yet, so it is not used there
 
 ### Pull to refresh
@@ -313,7 +317,7 @@ wide (DeX)                                    compact (phone)
 | `assets/userscripts/vim-keys.user.js` | The built-in Vim keys user script (link hints, scrolling, find, tab keys, modes) |
 | `SettingsBackup.kt` | `SettingsBackup`: the exported settings file (shortcuts and stars) and its validation |
 | `History.kt` | `History`: the back / forward lists shown on long-pressing ← / → |
-| `BrowsingHistory.kt` | `Visit`, `HistoryRetention` (how long visits are kept, 60 days by default), `BrowsingHistory` (what is recorded, merging reloads and redirects, pruning, search, grouping by day) and `HistoryStore` (the history file, read and written on its own thread) |
+| `BrowsingHistory.kt` | `Visit`, `HistoryRetention` (how long visits are kept, 60 days by default), `BrowsingHistory` (what is recorded, merging reloads and redirects, pruning, search, the history rows of the tab search, grouping by day) and `HistoryStore` (the history file, read and written on its own thread) |
 | `ZoomGestures.kt` | `PinchSteps` (pinch → text size steps) and `WheelZoom` (Ctrl + wheel → steps) |
 | `UserScript.kt` | `UserScriptMeta` (the `==UserScript==` block), `RunAt`, `GmApi` (grants, including the explicit-only `WS.*`), `UrlPatterns` (`@match` / `@include`), `UserScript` (an installed script with its requires and resources, `@connect` checks) |
 | `UserScriptStore.kt` | `UserScriptRepository`, `UserScriptStore` (scripts and values as files) and `UserScriptInstaller` (downloads a script with its `@require` / `@resource`) |
@@ -507,6 +511,7 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 
 ### Done
 
+- [x] The tab search also finds pages in the browsing history, in their own section with a clock icon
 - [x] Browsing history: every visited page kept on the device for 60 days by default (configurable), a History dialog (Ctrl+H) grouped by day with search, open / open in new tab / delete, and Clear history
 - [x] Accessibility checks on every PR (Android Lint + ATF under Robolectric) and the fixes they found: 48dp touch targets, contrast of muted text, labels for × and the drawer scrim, a distinct ★ label, headings, hiding the page behind the phone drawer
 
@@ -616,3 +621,4 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-12-13 | Browsing history as one JSON file in `filesDir`, read and written on a single background thread with writes batched 3 s, kept 60 days by default (7 / 30 / 60 / 90 days or forever) and capped at 10,000 visits; reloads and redirects within 1.5 s merge into the tab's last visit. Ctrl+H opens it, like Chrome | No dependencies (no Room) and the same "file written aside and renamed" pattern as user scripts; at this size a whole-file rewrite is cheap and simple. Merging per tab keeps sign-in redirect chains and reload-heavy work from flooding the list. Ctrl+H clashes with VS Code's Replace on github.dev, but the owner asked for it and it can be reassigned |
 | 2026-12-13 | Add a "+ New tab" row after the last tab and keep the header's + | Like Chrome's and Arc's vertical tabs, the place to add a tab is where it will appear. The header + stays reachable when the end of a long list is scrolled away |
 | 2026-12-13 | Remove the + from the tab list's header; the "+ New tab" row at the end of the list and Ctrl+T open new tabs (replaces keeping the header +) | The owner found the header + easy to miss next to the end row, so it only duplicated it |
+| 2026-12-13 | The tab search also searches the browsing history, below the open tabs: only once something is typed, one row per URL, not for pages already open, at most 8 rows with "Search all history…" for the rest. History rows get a clock icon, a dimmer title, the visit time and a "History:" screen reader label; tab rows keep their favicon and group bar with "Switch to tab" | One search box finds a page whether it is open or was open before, while switching to an open tab stays the first result. The owner wanted the two kinds clearly apart, so each differs by icon, text and spoken label, not only by section |
