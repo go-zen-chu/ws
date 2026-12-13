@@ -757,15 +757,13 @@ class MainActivity : Activity() {
         val iconOnly = tabDisplay == TabDisplay.ICON
         val selected = index == activeIndex
         val showIcon = tab.pinned || tabDisplay != TabDisplay.TITLE
-        // The icon rail is too narrow for a close button, and phones close tabs by swiping them left; Ctrl+W, the tab
-        // menu and the screen reader's "Close tab" action still close them.
-        val showClose = !tab.pinned && !iconOnly && !compact
+        // Rows have no close button: tabs close by swiping left, Ctrl+W, the tab menu or the screen reader's "Close tab" action.
         val lastPinned = tab.pinned && tabs.getOrNull(index + 1)?.pinned != true
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = if (iconOnly) Gravity.CENTER else Gravity.CENTER_VERTICAL
             minimumHeight = dp(tabRowDp())
-            setPadding(dp(if (iconOnly) 0 else 8), 0, dp(if (showClose) 0 else 8), 0)
+            setPadding(dp(if (iconOnly) 0 else 8), 0, dp(if (iconOnly) 0 else 8), 0)
             val base = GradientDrawable().apply {
                 cornerRadius = dp(4).toFloat()
                 setColor(if (selected) Palette.SELECTED else Palette.PANEL)
@@ -785,19 +783,6 @@ class MainActivity : Activity() {
                     setTextColor(if (selected) Palette.TEXT else Palette.MUTED)
                     if (showIcon) setPadding(dp(8), 0, 0, 0)
                 }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            }
-            if (showClose) {
-                addView(TextView(context).apply {
-                    text = "×"
-                    textSize = 15f
-                    gravity = Gravity.CENTER
-                    setTextColor(Palette.MUTED)
-                    minWidth = dp(tabRowDp())
-                    minHeight = dp(tabRowDp())
-                    contentDescription = getString(R.string.close_tab_named, tab.label(home))
-                    tooltipText = withShortcut(getString(R.string.close), ShortcutAction.CLOSE_TAB)
-                    setOnClickListener { closeTab(tabs.indexOf(tab)) }
-                })
             }
             setOnClickListener { selectTab(tabs.indexOf(tab)) }
             setOnLongClickListener { startTabDrag(it, tab) }

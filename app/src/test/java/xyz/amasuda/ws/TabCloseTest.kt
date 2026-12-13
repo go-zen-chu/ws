@@ -5,6 +5,7 @@ import android.content.Context
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.TextView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -17,7 +18,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 
-/** Tab rows close by × on wide windows, by swiping on phones, and by a screen reader action everywhere. */
+/** Tab rows have no ×: they close by swiping, Ctrl+W, the tab menu, or a screen reader action. */
 @RunWith(RobolectricTestRunner::class)
 class TabCloseTest {
     @Test
@@ -30,9 +31,11 @@ class TabCloseTest {
 
     @Test
     @Config(qualifiers = AccessibilityTest.WIDE)
-    fun ifAWideWindowShowsTheTabList_itsRowsShouldHaveACloseButton() {
+    fun ifAWideWindowShowsTheTabList_itsRowsShouldHaveNoCloseButtonEither() {
         val activity = launch(compact = false)
-        assertNotNull(viewDescribedAs(activity, "Close Tab 1"))
+        assertNotNull(viewDescribedAs(activity, "Tab 1"))
+        assertNull(viewDescribedAs(activity, "Close Tab 1"))
+        assertTrue(textsUnder(viewDescribedAs(activity, "Tab 1")!!).none { it == "×" })
     }
 
     @Test
@@ -55,6 +58,12 @@ class TabCloseTest {
         SessionStore(app).saveCurrent(Session(null, List(3) { TabState("https://example$it.com", "Tab $it") }, 0, 0))
         if (compact) app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putBoolean("sidebar_visible_compact", true).commit()
         return Robolectric.buildActivity(MainActivity::class.java).setup().get().also { ShadowLooper.idleMainLooper() }
+    }
+
+    private fun textsUnder(view: View): List<String> = when (view) {
+        is TextView -> listOf(view.text.toString())
+        is ViewGroup -> (0 until view.childCount).flatMap { textsUnder(view.getChildAt(it)) }
+        else -> emptyList()
     }
 
     private fun viewDescribedAs(activity: Activity, description: String): View? {
