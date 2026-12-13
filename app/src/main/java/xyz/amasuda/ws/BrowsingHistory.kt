@@ -98,6 +98,17 @@ object BrowsingHistory {
     fun byDay(visits: List<Visit>, zone: ZoneId): List<Pair<LocalDate, List<Visit>>> =
         visits.groupBy { Instant.ofEpochMilli(it.time).atZone(zone).toLocalDate() }.toList()
 
+    /**
+     * Adds imported visits to [visits], skipping ones already there (same page at the same time). Imported visits get
+     * new ids, so the device's visits keep theirs; the result is newest first and capped at [MAX_VISITS].
+     */
+    fun merge(visits: List<Visit>, imported: List<Visit>): List<Visit> {
+        val seen = visits.map { it.url to it.time }.toMutableSet()
+        var nextId = (visits.maxOfOrNull { it.id } ?: 0) + 1
+        val added = imported.filter { seen.add(it.url to it.time) }.map { it.copy(id = nextId++) }
+        return (visits + added).sortedByDescending { it.time }.take(MAX_VISITS)
+    }
+
     fun encode(visits: List<Visit>): String = JSONArray().apply { visits.forEach { put(it.toJson()) } }.toString()
 
     /** Reads a stored history, newest first; broken entries are skipped. */
@@ -153,6 +164,12 @@ class HistoryStore(
     fun clearSince(since: Long) = change { all ->
         lastVisit.clear()
         BrowsingHistory.clearSince(all, since)
+    }
+
+    /** Adds visits from a backup ([ImportMode.MERGE]) or puts them in place of the whole history ([ImportMode.REPLACE]). */
+    fun import(imported: List<Visit>, mode: ImportMode) = change { all ->
+        if (mode == ImportMode.REPLACE) lastVisit.clear()
+        BrowsingHistory.prune(BrowsingHistory.merge(if (mode == ImportMode.REPLACE) emptyList() else all, imported), clock(), retention)
     }
 
     /** Applies [retention] now: on start, and right after it was shortened. */
