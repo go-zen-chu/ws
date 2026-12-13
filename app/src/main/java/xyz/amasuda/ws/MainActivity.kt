@@ -90,6 +90,7 @@ import android.window.OnBackInvokedDispatcher
 import java.io.File
 import java.net.URISyntaxException
 import java.text.SimpleDateFormat
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Collections
@@ -714,34 +715,48 @@ class MainActivity : Activity() {
         isAccessibilityHeading = true
     }
 
+    /**
+     * A tappable row of a title and an optional subtitle, with an optional [icon] at its start. [titleColor] dims rows
+     * that are not the main results, and [description] replaces what a screen reader says for the row.
+     */
     private fun listRow(
         title: String,
         subtitle: String?,
         onClick: () -> Unit,
         onLongClick: (() -> Unit)? = null,
         highlighted: Boolean = false,
+        icon: View? = null,
+        titleColor: Int = Palette.TEXT,
+        description: String? = null,
     ): View = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
+        orientation = if (icon == null) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         minimumHeight = dp(TOUCH_TARGET_DP)
         setPadding(dp(10), dp(7), dp(10), dp(7))
         background = if (highlighted) ColorDrawable(Palette.SELECTED) else rippleBackground()
-        addView(TextView(context).apply {
-            text = title
+        val text = if (icon == null) this else LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        if (icon != null) {
+            icon.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            addView(icon)
+            addView(text, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(10) })
+        }
+        text.addView(TextView(context).apply {
+            this.text = title
             textSize = 14f
-            setTextColor(Palette.TEXT)
+            setTextColor(titleColor)
             setSingleLine()
             ellipsize = TextUtils.TruncateAt.END
         })
         if (subtitle != null) {
-            addView(TextView(context).apply {
-                text = subtitle
+            text.addView(TextView(context).apply {
+                this.text = subtitle
                 textSize = 11f
                 setTextColor(Palette.MUTED)
                 setSingleLine()
                 ellipsize = TextUtils.TruncateAt.END
             })
         }
+        if (description != null) contentDescription = description
         setOnClickListener { onClick() }
         if (onLongClick != null) {
             // Long-press on touch, right-click with a mouse on DeX.
@@ -1535,16 +1550,21 @@ class MainActivity : Activity() {
         persist()
     }
 
+    /** Finds open tabs, and below them pages from the browsing history, by title or URL. */
     private fun searchTabsDialog() {
         val home = getString(R.string.home)
         val input = dialogInput(getString(R.string.search_tabs_hint), "").apply { imeOptions = EditorInfo.IME_ACTION_GO }
         val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        var visits = emptyList<Visit>()
         val dialog = AlertDialog.Builder(this)
             .setTitle(withShortcut(getString(R.string.search_tabs), ShortcutAction.SEARCH_TABS))
             .setView(form(input, ScrollView(this).apply { addView(results) }))
             .setNegativeButton(getString(R.string.close), null)
             .create()
-        fun matches() = TabSearch.filter(tabs.map { it.state() }, input.text.toString())
+        fun query() = input.text.toString()
+        fun matches() = TabSearch.filter(tabs.map { it.state() }, query())
+        fun historyMatches() =
+            BrowsingHistory.searchBesideTabs(visits, query(), tabs.map { it.url }.toSet(), HISTORY_IN_TAB_SEARCH)
         fun open(index: Int) {
             dialog.dismiss()
             activate(index)
@@ -1552,6 +1572,8 @@ class MainActivity : Activity() {
         fun render() {
             results.removeAllViews()
             val found = matches()
+            val history = historyMatches()
+            if (history.isNotEmpty()) results.addView(sectionLabel(getString(R.string.section_tabs)))
             if (found.isEmpty()) {
                 results.addView(TextView(this).apply {
                     text = getString(R.string.no_matching_tabs)
@@ -1561,18 +1583,69 @@ class MainActivity : Activity() {
             }
             found.forEach { i ->
                 val tab = tabs[i]
-                results.addView(listRow(tab.label(home), tab.url.ifBlank { null }, { open(i) }, highlighted = i == activeIndex))
+                val row = listRow(
+                    tab.label(home),
+                    listOf(getString(R.string.switch_to_tab), tab.url).filter { it.isNotBlank() }.joinToString(" · "),
+                    { open(i) },
+                    highlighted = i == activeIndex,
+                    icon = tabIcon(tab),
+                    description = getString(R.string.open_tab_description, tab.details(home).replace("\n", ", ")),
+                )
+                groups.firstOrNull { it.id == tab.group }?.color?.let { row.background = groupAccent(row.background, it) }
+                results.addView(row)
             }
+            if (history.isEmpty()) return
+            results.addView(sectionLabel(getString(R.string.history)))
+            history.forEach { visit ->
+                val time = visitTime(visit)
+                results.addView(listRow(
+                    visit.label(),
+                    "$time · ${visit.url}",
+                    {
+                        dialog.dismiss()
+                        openVisit(visit, newTab = false)
+                    },
+                    {
+                        visitActions(visit, onOpen = dialog::dismiss) {
+                            visits = visits.filter { it.id != visit.id }
+                            render()
+                        }
+                    },
+                    icon = historyIcon(),
+                    titleColor = Palette.MUTED,
+                    description = getString(R.string.history_visit_description, visit.label(), time, visit.url),
+                ))
+            }
+            results.addView(listRow(getString(R.string.search_all_history), null, {
+                dialog.dismiss()
+                historyDialog(query())
+            }))
         }
         input.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) = render()
         })
-        // Enter opens the first match, so a few letters and Enter are enough to switch.
+        // Enter opens the first match, so a few letters and Enter are enough to switch (or to reopen a past page).
         input.setOnEditorActionListener { _, _, event ->
-            if (event == null || event.action == KeyEvent.ACTION_DOWN) matches().firstOrNull()?.let { open(it) }
+            if (event == null || event.action == KeyEvent.ACTION_DOWN) {
+                val tab = matches().firstOrNull()
+                val visit = historyMatches().firstOrNull()
+                when {
+                    tab != null -> open(tab)
+                    visit != null -> {
+                        dialog.dismiss()
+                        openVisit(visit, newTab = false)
+                    }
+                }
+            }
             true
+        }
+        historyStore.load { loaded ->
+            mainExecutor.execute {
+                visits = loaded
+                if (dialog.isShowing) render()
+            }
         }
         render()
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
@@ -1594,8 +1667,8 @@ class MainActivity : Activity() {
     }
 
     /** Lists the visited pages by day, newest first, with a search box; picking one opens it in the current tab. */
-    private fun historyDialog() {
-        val input = dialogInput(getString(R.string.search_tabs_hint), "")
+    private fun historyDialog(query: String = "") {
+        val input = dialogInput(getString(R.string.search_tabs_hint), query)
         val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         var visits: List<Visit>? = null
         val dialog = AlertDialog.Builder(this)
@@ -1667,6 +1740,18 @@ class MainActivity : Activity() {
                 }
             }
             .show()
+    }
+
+    /** When a visit was made: "Today 14:05", "Yesterday 09:30" or the date and time. */
+    private fun visitTime(visit: Visit): String {
+        val zone = ZoneId.systemDefault()
+        val day = Instant.ofEpochMilli(visit.time).atZone(zone).toLocalDate()
+        return "${dayLabel(day, zone)} ${DateFormat.getTimeFormat(this).format(Date(visit.time))}"
+    }
+
+    private fun historyIcon(): View = ImageView(this).apply {
+        setImageResource(R.drawable.ic_history)
+        layoutParams = LinearLayout.LayoutParams(dp(TAB_ICON_DP), dp(TAB_ICON_DP))
     }
 
     private fun openVisit(visit: Visit, newTab: Boolean) {
@@ -3301,6 +3386,9 @@ class MainActivity : Activity() {
 
         /** History rows drawn at once; more are reached by searching. */
         const val HISTORY_SHOWN = 200
+
+        /** History rows shown under the open tabs in the tab search; the rest are in the History dialog. */
+        const val HISTORY_IN_TAB_SEARCH = 8
         const val HOUR_MS = 60L * 60 * 1000
         const val BUILTIN_SCRIPT_DIR = "userscripts"
         const val IO_THREADS = 4

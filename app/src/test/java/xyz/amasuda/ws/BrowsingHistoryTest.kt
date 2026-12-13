@@ -110,6 +110,26 @@ class BrowsingHistoryTest {
     }
 
     @Test
+    fun ifTheTabSearchLooksInTheHistory_itShouldListEachUrlOnceNewestFirstAndSkipOpenTabs() {
+        val visits = listOf(
+            visit(5, "https://github.com/pulls", 500, "Pull requests"),
+            visit(4, "https://github.com/issues", 400, "Issues"),
+            visit(3, "https://github.com/pulls", 300, "Pull requests"),
+            visit(2, "https://github.com/notifications", 900, "Notifications"),
+            visit(1, "https://example.com", 100, "Example"),
+        )
+        val found = BrowsingHistory.searchBesideTabs(visits, "github", openUrls = setOf("https://github.com/issues"), limit = 10)
+        assertEquals(listOf(2L, 5L), found.map { it.id })
+    }
+
+    @Test
+    fun ifTheTabSearchQueryIsBlankOrTheLimitIsSmall_itShouldListAtMostThatMany() {
+        val visits = (1..20).map { visit(it.toLong(), "https://a.example/$it", it.toLong()) }
+        assertTrue(BrowsingHistory.searchBesideTabs(visits, " ", emptySet(), 8).isEmpty())
+        assertEquals(listOf(20L, 19L, 18L), BrowsingHistory.searchBesideTabs(visits, "a.example", emptySet(), 3).map { it.id })
+    }
+
+    @Test
     fun ifVisitsSpanSeveralDays_theyShouldBeGroupedByDayNewestFirst() {
         val visits = listOf(visit(3, "https://c.example", 2 * day + 10), visit(2, "https://b.example", 2 * day), visit(1, "https://a.example", day))
         val days = BrowsingHistory.byDay(visits, ZoneOffset.UTC)

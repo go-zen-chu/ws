@@ -94,6 +94,19 @@ object BrowsingHistory {
         }
     }
 
+    /**
+     * The visits the tab search shows under the open tabs: matching [query] (which must not be blank), newest first,
+     * one per URL, leaving out pages already open in a tab ([openUrls]), at most [limit].
+     */
+    fun searchBesideTabs(visits: List<Visit>, query: String, openUrls: Set<String>, limit: Int): List<Visit> {
+        if (query.isBlank()) return emptyList()
+        return search(visits, query)
+            .sortedByDescending { it.time }
+            .distinctBy { it.url }
+            .filter { it.url !in openUrls }
+            .take(limit)
+    }
+
     /** [visits] split by the day they were made in [zone], keeping their order (newest day first). */
     fun byDay(visits: List<Visit>, zone: ZoneId): List<Pair<LocalDate, List<Visit>>> =
         visits.groupBy { Instant.ofEpochMilli(it.time).atZone(zone).toLocalDate() }.toList()

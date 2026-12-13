@@ -8,6 +8,7 @@ import android.graphics.Rect
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.TextView
 import com.google.android.apps.common.testing.accessibility.framework.AccessibilityCheckPreset
 import com.google.android.apps.common.testing.accessibility.framework.AccessibilityCheckResult.AccessibilityCheckResultType
@@ -96,28 +97,63 @@ class AccessibilityTest {
     @Config(qualifiers = WIDE)
     fun ifTheHistoryDialogIsOpen_itShouldHaveNoAccessibilityErrors() {
         seedSession(TabDisplay.ICON_AND_TITLE)
+        seedHistory()
+        val activity = launch()
+        press(activity, KeyEvent.KEYCODE_H, KeyEvent.META_CTRL_ON)
+        val dialog = ShadowDialog.getLatestDialog()
+        assertNotNull("The history dialog did not open", dialog)
+        val root = dialog.window!!.decorView
+        waitForText(root, "Pull requests")
+        assertNoAccessibilityErrors(root)
+    }
+
+    @Test
+    @Config(qualifiers = WIDE)
+    fun ifTheTabSearchFindsTabsAndHistory_itShouldHaveNoAccessibilityErrors() {
+        seedSession(TabDisplay.ICON_AND_TITLE)
+        seedHistory()
+        val activity = launch()
+        press(activity, KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
+        val dialog = ShadowDialog.getLatestDialog()
+        assertNotNull("The tab search dialog did not open", dialog)
+        val root = dialog.window!!.decorView
+        findEditText(root)!!.setText("example")
+        waitForText(root, "Kotlin examples")
+        assertNoAccessibilityErrors(root)
+    }
+
+    /** Leaves visits from today and yesterday in the history file, one of them a page no tab has open. */
+    private fun seedHistory() {
         val now = System.currentTimeMillis()
         val visits = listOf(
-            Visit(3, "https://github.com/pulls", "Pull requests", now),
+            Visit(4, "https://kotlinlang.org/docs/examples", "Kotlin examples", now),
+            Visit(3, "https://github.com/pulls", "Pull requests", now - 30_000),
             Visit(2, "https://example.com", "", now - 60_000),
             Visit(1, "https://developer.android.com", "Android Developers", now - HistoryRetention.DAY_MS),
         )
         RuntimeEnvironment.getApplication().filesDir.resolve("history.json").writeText(BrowsingHistory.encode(visits))
-        val activity = launch()
-        val ctrlH = KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_H, 0, KeyEvent.META_CTRL_ON)
-        activity.dispatchKeyEvent(ctrlH)
-        activity.dispatchKeyEvent(KeyEvent.changeAction(ctrlH, KeyEvent.ACTION_UP))
-        val dialog = ShadowDialog.getLatestDialog()
-        assertNotNull("The history dialog did not open", dialog)
-        val root = dialog.window!!.decorView
-        // The history is read on a background thread, so wait for its rows.
+    }
+
+    private fun press(activity: Activity, keyCode: Int, meta: Int) {
+        val down = KeyEvent(0, 0, KeyEvent.ACTION_DOWN, keyCode, 0, meta)
+        activity.dispatchKeyEvent(down)
+        activity.dispatchKeyEvent(KeyEvent.changeAction(down, KeyEvent.ACTION_UP))
+    }
+
+    /** The history is read on a background thread, so its rows appear a moment after the dialog. */
+    private fun waitForText(root: View, text: String) {
         val deadline = System.currentTimeMillis() + 10_000
-        while (!showsText(root, "Pull requests") && System.currentTimeMillis() < deadline) {
+        while (!showsText(root, text) && System.currentTimeMillis() < deadline) {
             Thread.sleep(10)
             ShadowLooper.idleMainLooper()
         }
-        assertTrue("The history rows were not shown", showsText(root, "Pull requests"))
-        assertNoAccessibilityErrors(root)
+        assertTrue("\"$text\" was not shown", showsText(root, text))
+    }
+
+    private fun findEditText(view: View): EditText? = when (view) {
+        is EditText -> view
+        is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { findEditText(view.getChildAt(it)) }
+        else -> null
     }
 
     private fun showsText(view: View, text: String): Boolean = when (view) {
