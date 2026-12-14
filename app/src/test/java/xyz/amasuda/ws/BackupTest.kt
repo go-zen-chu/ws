@@ -141,7 +141,7 @@ class BackupTest {
 
     @Test
     fun ifSettingsHaveWrongTypesOrUnknownValuesTheyShouldBeLeftOut() {
-        val s = AppSettings.fromJson(JSONObject("""{"desktopMode":"yes","fullscreen":true,"sidebarWidth":5000,"historyRetention":"DECADE","termuxPlacement":"BOTTOM"}"""))
+        val s = SettingsDto.fromJson(JSONObject("""{"desktopMode":"yes","fullscreen":true,"sidebarWidth":5000,"historyRetention":"DECADE","termuxPlacement":"BOTTOM"}""")).toModel()
         assertEquals(AppSettings(fullscreen = true, termuxPlacement = TermuxPlacement.BOTTOM), s)
         assertEquals(2, s.count)
     }

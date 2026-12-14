@@ -49,28 +49,6 @@ data class AppSettings(
     /** How many settings the file sets. */
     val count: Int
         get() = listOfNotNull(desktopMode, fullscreen, sidebarVisible, sidebarVisibleCompact, sidebarWidthDp, historyRetention, termuxPlacement).size
-
-    fun toJson(): JSONObject = JSONObject()
-        .putOpt("desktopMode", desktopMode)
-        .putOpt("fullscreen", fullscreen)
-        .putOpt("sidebarVisible", sidebarVisible)
-        .putOpt("sidebarVisibleCompact", sidebarVisibleCompact)
-        .putOpt("sidebarWidth", sidebarWidthDp)
-        .putOpt("historyRetention", historyRetention?.name)
-        .putOpt("termuxPlacement", termuxPlacement?.name)
-
-    companion object {
-        /** Reads the settings, ignoring values of the wrong type, out of range or unknown to this version. */
-        fun fromJson(o: JSONObject) = AppSettings(
-            desktopMode = o.opt("desktopMode") as? Boolean,
-            fullscreen = o.opt("fullscreen") as? Boolean,
-            sidebarVisible = o.opt("sidebarVisible") as? Boolean,
-            sidebarVisibleCompact = o.opt("sidebarVisibleCompact") as? Boolean,
-            sidebarWidthDp = (o.opt("sidebarWidth") as? Number)?.toInt()?.takeIf { it in SidebarWidth.MIN_DP..SidebarWidth.MAX_DP },
-            historyRetention = HistoryRetention.entries.firstOrNull { it.name == o.opt("historyRetention") },
-            termuxPlacement = TermuxPlacement.entries.firstOrNull { it.name == o.opt("termuxPlacement") },
-        )
-    }
 }
 
 /** The sessions in a backup: the one that was open ([current]) and the named ones. */
@@ -83,29 +61,11 @@ data class SessionsBackup(val current: Session?, val named: List<Session>) {
     /** The sessions to import; the open, unnamed session becomes a named one called [unsavedName]. */
     fun toImport(unsavedName: String): List<Session> =
         named + listOfNotNull(unsavedCurrent?.copy(name = unsavedName, autosave = false))
-
-    fun toJson(): JSONObject = JSONObject()
-        .put("current", current?.toJson() ?: JSONObject.NULL)
-        .put("named", JSONArray().apply { named.forEach { put(it.toJson()) } })
 }
 
 /** A user script with its `GM_setValue` values, each value kept as JSON text. */
 data class ScriptBackup(val script: UserScript, val values: Map<String, String> = emptyMap()) {
     val id: String get() = script.id
-
-    fun toJson(): JSONObject = JSONObject()
-        .put("script", script.toJson())
-        .put("values", JSONObject().apply { values.forEach { (key, json) -> put(key, JSONArray("[$json]").get(0)) } })
-
-    companion object {
-        fun fromJson(o: JSONObject): ScriptBackup {
-            val values = o.optJSONObject("values") ?: JSONObject()
-            return ScriptBackup(
-                UserScript.fromJson(o.getJSONObject("script").toString()),
-                values.keys().asSequence().associateWith { key -> JSONArray().put(values.get(key)).toString().removeSurrounding("[", "]") },
-            )
-        }
-    }
 }
 
 /**
@@ -132,7 +92,7 @@ class Backup(
     /** How many items a section holds (changed shortcuts, stars, visits …), or null when the file does not have it. */
     fun count(section: BackupSection): Int? = when (section) {
         BackupSection.SETTINGS -> settings?.count
-        BackupSection.SHORTCUTS -> keymap?.let { JSONObject(it.encode()).length() }
+        BackupSection.SHORTCUTS -> keymap?.let { k -> ShortcutAction.entries.count { k.bindingsFor(it) != it.defaults } }
         BackupSection.STARS -> stars?.size
         BackupSection.SESSIONS -> sessions?.count
         BackupSection.USER_SCRIPTS -> userScripts?.size
@@ -156,12 +116,12 @@ class Backup(
         .put("version", VERSION)
         .putOpt("exportedAt", exportedAt)
         .putOpt("appVersion", appVersion)
-        .putOpt(BackupSection.SETTINGS.key, settings?.toJson())
-        .putOpt(BackupSection.SHORTCUTS.key, keymap?.let { JSONObject(it.encode()) })
-        .putOpt(BackupSection.STARS.key, stars?.let { JSONArray(Star.encode(it)) })
-        .putOpt(BackupSection.SESSIONS.key, sessions?.toJson())
-        .putOpt(BackupSection.USER_SCRIPTS.key, userScripts?.let { list -> JSONArray().apply { list.forEach { put(it.toJson()) } } })
-        .putOpt(BackupSection.HISTORY.key, history?.let { JSONArray(BrowsingHistory.encode(it)) })
+        .putOpt(BackupSection.SETTINGS.key, settings?.let { SettingsDto.from(it).toJson() })
+        .putOpt(BackupSection.SHORTCUTS.key, keymap?.let { KeymapDto.from(it).toJson() })
+        .putOpt(BackupSection.STARS.key, stars?.let { list -> JSONArray(list.map { StarDto.from(it).toJson() }) })
+        .putOpt(BackupSection.SESSIONS.key, sessions?.let { SessionsDto.from(it).toJson() })
+        .putOpt(BackupSection.USER_SCRIPTS.key, userScripts?.let { list -> JSONArray(list.map { ScriptDto.from(it).toJson() }) })
+        .putOpt(BackupSection.HISTORY.key, history?.let { list -> JSONArray(list.map { VisitDto.from(it).toJson() }) })
         .toString()
 
     companion object {
@@ -197,14 +157,16 @@ class Backup(
          * without a modifier, stars and pages that are not web pages) are dropped, and lists are capped.
          */
         fun decode(json: String): Backup {
-            val o = try {
+            val file = try {
                 JSONObject(json)
             } catch (e: JSONException) {
                 throw IllegalArgumentException("not a JSON object: ${e.message}", e)
             }
-            require(o.optString("format") == FORMAT) { "not a $FORMAT file" }
-            val version = o.opt("version") as? Int
-            require(version != null && version >= 1) { "unsupported version ${o.opt("version")}" }
+            require(file.optString("format") == FORMAT) { "not a $FORMAT file" }
+            val version = file.opt("version") as? Int
+            require(version != null && version >= BackupMigrations.readable.first) { "unsupported version ${file.opt("version")}" }
+            // A newer file is read as the current version: unknown sections and fields are skipped, known ones checked as usual.
+            val o = if (version < VERSION) BackupMigrations.migrate(file, version) else file
             val unreadable = mutableSetOf<BackupSection>()
 
             fun <T> section(section: BackupSection, read: (Any) -> T): T? {
@@ -226,16 +188,18 @@ class Backup(
             return Backup(
                 exportedAt = (o.opt("exportedAt") as? Number)?.toLong(),
                 appVersion = o.opt("appVersion") as? String,
-                settings = section(BackupSection.SETTINGS) { AppSettings.fromJson(it as JSONObject) },
-                keymap = section(BackupSection.SHORTCUTS) { usableKeysOnly(Keymap.decode((it as JSONObject).toString())) },
+                settings = section(BackupSection.SETTINGS) { SettingsDto.fromJson(it as JSONObject).toModel() },
+                keymap = section(BackupSection.SHORTCUTS) { usableKeysOnly(KeymapDto.fromJson(it as JSONObject).toModel()) },
                 stars = section(BackupSection.STARS) { raw ->
-                    Star.decode((raw as JSONArray).toString()).filter { isWebPage(it.url) }.distinctBy { it.id }.take(MAX_STARS)
+                    objects(raw as JSONArray).map { StarDto.fromJson(it).toModel() }.filter { isWebPage(it.url) }.distinctBy { it.id }.take(MAX_STARS)
                 },
                 sessions = section(BackupSection.SESSIONS) { decodeSessions(it as JSONObject) },
                 userScripts = section(BackupSection.USER_SCRIPTS) { decodeScripts(it as JSONArray) },
                 history = section(BackupSection.HISTORY) { raw ->
-                    BrowsingHistory.decode((raw as JSONArray).toString())
+                    (raw as JSONArray).let { arr -> List(arr.length()) { runCatching { VisitDto.fromJson(arr.getJSONObject(it)).toModel() }.getOrNull() } }
+                        .filterNotNull()
                         .filter { BrowsingHistory.isRecordable(it.url) }
+                        .sortedByDescending { it.time }
                         .take(BrowsingHistory.MAX_VISITS)
                 },
                 unreadable = unreadable,
@@ -244,28 +208,29 @@ class Backup(
         }
 
         private fun decodeSessions(o: JSONObject): SessionsBackup {
-            val current = o.optJSONObject("current")?.let { session(it) }
-            val named = o.optJSONArray("named") ?: JSONArray()
-            val sessions = List(named.length()) { runCatching { session(named.getJSONObject(it)) }.getOrNull() }
-                .filterNotNull()
+            val dto = SessionsDto.fromJson(o)
+            val sessions = dto.named.mapNotNull { it?.let(::session) }
                 .filter { !it.name.isNullOrBlank() }
                 .distinctBy { it.name }
                 .take(MAX_SESSIONS)
-            return SessionsBackup(current, sessions)
+            return SessionsBackup(dto.current?.let(::session), sessions)
         }
 
         /** A stored session with only the tabs ws can open (web pages and the home screen), its active tab kept in range. */
-        private fun session(o: JSONObject): Session {
-            val s = Session.fromJson(o)
+        private fun session(dto: SessionDto): Session {
+            val s = dto.toModel()
             val tabs = s.tabs.filter { it.url.isBlank() || isWebPage(it.url) }.take(MAX_TABS)
             return s.copy(tabs = tabs, activeIndex = s.activeIndex.coerceIn(0, (tabs.size - 1).coerceAtLeast(0)))
         }
 
         private fun decodeScripts(arr: JSONArray): List<ScriptBackup> =
-            List(arr.length()) { i -> runCatching { ScriptBackup.fromJson(arr.getJSONObject(i)) }.getOrNull() }
+            List(arr.length()) { i -> runCatching { ScriptDto.fromJson(arr.getJSONObject(i)).toModel() }.getOrNull() }
                 .filterNotNull()
                 .distinctBy { it.id }
                 .take(MAX_SCRIPTS)
+
+        /** The entries of [arr]; throws [JSONException] when one is not an object. */
+        private fun objects(arr: JSONArray): List<JSONObject> = List(arr.length()) { arr.getJSONObject(it) }
 
         private fun usableKeysOnly(keymap: Keymap): Keymap =
             ShortcutAction.entries.fold(Keymap.DEFAULT) { result, action ->

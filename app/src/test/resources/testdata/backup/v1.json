@@ -1,0 +1,15 @@
+{
+  "format": "ws-settings",
+  "version": 1,
+  "keymap": {
+    "SHOW_SHORTCUTS": ["62:0", "39:1"],
+    "CLOSE_TAB": [],
+    "NO_SUCH_ACTION": ["39:4"]
+  },
+  "stars": [
+    {"id": "a", "name": "A", "url": "https://a.example", "external": true},
+    {"id": "b", "name": "B", "url": "javascript:alert(1)"},
+    {"id": "a", "name": "Same id", "url": "https://dup.example"},
+    {"id": "c", "name": "C", "url": "http://c.example"}
+  ]
+}
