@@ -1716,9 +1716,16 @@ class MainActivity : Activity() {
         return "${dayLabel(day, zone)} ${DateFormat.getTimeFormat(this).format(Date(time))}"
     }
 
+    /** A favicon-sized icon, e.g. an app page's in its tab row. */
     private fun rowIcon(drawable: Int): View = ImageView(this).apply {
         setImageResource(drawable)
         layoutParams = LinearLayout.LayoutParams(dp(TAB_ICON_DP), dp(TAB_ICON_DP))
+    }
+
+    /** The icon at the start of an address bar suggestion, which shows its kind; larger than a favicon so it reads at a glance. */
+    private fun suggestionIcon(drawable: Int): View = ImageView(this).apply {
+        setImageResource(drawable)
+        layoutParams = LinearLayout.LayoutParams(dp(SUGGESTION_ICON_DP), dp(SUGGESTION_ICON_DP))
     }
 
     // ---- Address bar suggestions ----------------------------------------------------------
@@ -1765,26 +1772,37 @@ class MainActivity : Activity() {
         suggestions.forEachIndexed { i, suggestion ->
             val highlighted = i == selectedSuggestion
             val pick = { pickSuggestion(suggestion) }
+            // The leading icon alone tells the kind of row (search / address, open tab, history); screen readers get it in words.
             omniboxList.addView(when (suggestion) {
                 is Suggestion.Go -> listRow(
                     typed,
-                    getString(if (suggestion.search) R.string.omnibox_search else R.string.omnibox_go),
+                    null,
                     pick,
                     highlighted = highlighted,
-                    icon = rowIcon(if (suggestion.search) R.drawable.ic_search else R.drawable.ic_go),
+                    icon = suggestionIcon(if (suggestion.search) R.drawable.ic_search else R.drawable.ic_go),
+                    description = getString(if (suggestion.search) R.string.omnibox_search else R.string.omnibox_go, typed),
                 )
-                is Suggestion.OpenTab -> tabSuggestionRow(tabs[suggestion.index], highlighted, pick)
-                is Suggestion.Page -> {
-                    val title = suggestion.title.ifBlank { suggestion.url }
-                    val time = visitTime(suggestion.lastVisit)
+                is Suggestion.OpenTab -> {
+                    val tab = tabs[suggestion.index]
+                    val home = getString(R.string.home)
                     listRow(
-                        title,
-                        "$time · ${suggestion.url}",
+                        tab.label(home),
+                        tab.url,
                         pick,
                         highlighted = highlighted,
-                        icon = rowIcon(R.drawable.ic_history),
-                        titleColor = Palette.MUTED,
-                        description = getString(R.string.history_visit_description, title, time, suggestion.url),
+                        icon = suggestionIcon(R.drawable.ic_tab),
+                        description = getString(R.string.open_tab_description, tab.details(home).replace("\n", ", ")),
+                    ).also { row -> groups.firstOrNull { it.id == tab.group }?.color?.let { row.background = groupAccent(row.background, it) } }
+                }
+                is Suggestion.Page -> {
+                    val title = suggestion.title.ifBlank { suggestion.url }
+                    listRow(
+                        title,
+                        suggestion.url,
+                        pick,
+                        highlighted = highlighted,
+                        icon = suggestionIcon(R.drawable.ic_history),
+                        description = getString(R.string.history_visit_description, title, visitTime(suggestion.lastVisit), suggestion.url),
                     )
                 }
             })
@@ -3852,6 +3870,7 @@ class MainActivity : Activity() {
 
         /** The suggestion list is at least this wide, so it stays readable under a narrow address bar on a phone. */
         const val OMNIBOX_MIN_WIDTH_DP = 320
+        const val SUGGESTION_ICON_DP = 20
         const val HOUR_MS = 60L * 60 * 1000
         const val BUILTIN_SCRIPT_DIR = "userscripts"
         const val IO_THREADS = 4
