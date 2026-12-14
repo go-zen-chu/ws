@@ -106,7 +106,6 @@
     <string name="import_settings">データをインポート…</string>
     <string name="settings_exported">エクスポートしました</string>
     <string name="settings_imported">インポートしました</string>
-    <string name="settings_not_valid">ws のバックアップファイルではないか、壊れています</string>
     <string name="settings_file_failed">ファイルを保存または開けませんでした</string>
     <string name="export_title">ファイルにエクスポート</string>
     <string name="export_button">エクスポート…</string>
@@ -117,13 +116,27 @@
     <string name="import_replace">置き換え</string>
     <string name="backup_section_count">%1$s (%2$d)</string>
     <string name="backup_info">%1$s に ws %2$s からエクスポート</string>
-    <string name="backup_newer">新しいバージョンの ws で作られたファイルです。このバージョンが知らない部分はスキップします。</string>
-    <string name="backup_unreadable">読み込めなかったためスキップ: %1$s</string>
     <string name="backup_replaces">現在のものを置き換えます</string>
     <string name="import_replace_confirm">%1$s をファイルの内容で置き換えますか？今の内容は失われます。</string>
     <string name="imported_session_name">インポートしたタブ %1$s</string>
     <string name="backup_too_large">ファイルが大きすぎます（%1$d MB 超）</string>
     <string name="backup_empty">このバージョンでインポートできるものがありません</string>
+    <string name="backup_rejected_title">このバックアップはインポートできません</string>
+    <string name="backup_rejected_nothing_imported">何もインポートしていません。見つかった問題:</string>
+    <string name="backup_problem_not_json">ws のバックアップではありません（JSON ではありません）。</string>
+    <string name="backup_problem_not_backup">ws のバックアップではありません。</string>
+    <string name="backup_problem_newer_version">新しい ws で作られたバックアップです（形式 v%1$s）。ws を更新してからインポートしてください。</string>
+    <string name="backup_problem_unsupported_version">このバックアップの形式（v%1$s）はこの ws では扱えません。</string>
+    <string name="backup_problem_missing">%1$s: ありません</string>
+    <string name="backup_problem_wrong_type">%1$s: %2$s である必要があります</string>
+    <string name="backup_problem_unknown_field">%1$s: 不明な項目です</string>
+    <string name="backup_problem_unknown_value">%1$s: 不明な値「%2$s」</string>
+    <string name="backup_problem_out_of_range">%1$s: 範囲外です（%2$s）</string>
+    <string name="backup_problem_too_many">%1$s: %2$s 件を超えています</string>
+    <string name="backup_problem_not_web_url">%1$s: http(s) のアドレスではありません</string>
+    <string name="backup_problem_duplicate">%1$s: 「%2$s」が重複しています</string>
+    <string name="backup_problem_not_a_user_script">%1$s: ユーザースクリプトではありません</string>
+    <string name="backup_problem_invalid_key">%1$s: 「%2$s」はショートカットにできません</string>
     <string name="mode_visual">VISUAL</string>
     <string name="mode_visual_help">f リンクヒント · i 挿入モード · ? キー一覧</string>
     <string name="mode_insert">INSERT</string>
@@ -234,6 +247,9 @@
     <string name="switch_to_tab">タブに切り替え</string>
     <string name="open_tab_description">開いているタブ: %1$s</string>
     <string name="history_visit_description">履歴: %1$s、%2$s に閲覧、%3$s</string>
+    <plurals name="backup_more_problems">
+        <item quantity="other">…ほか %d 件の問題</item>
+    </plurals>
     <string name="settings">設定</string>
     <string name="settings_display">表示</string>
     <string name="page_heading">%1$sページ</string>

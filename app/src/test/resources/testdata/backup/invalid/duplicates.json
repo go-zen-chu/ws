@@ -1,0 +1,87 @@
+{
+  "format": "ws-settings",
+  "version": 2,
+  "exportedAt": 1,
+  "appVersion": "test",
+  "stars": [
+    {
+      "id": "a",
+      "name": "A",
+      "url": "https://a.example",
+      "external": false
+    },
+    {
+      "id": "a",
+      "name": "A",
+      "url": "https://b.example",
+      "external": false
+    }
+  ],
+  "sessions": {
+    "current": null,
+    "named": [
+      {
+        "name": "W",
+        "active": 0,
+        "savedAt": 1,
+        "tabDisplay": "TITLE",
+        "tabs": []
+      },
+      {
+        "name": "W",
+        "active": 0,
+        "savedAt": 1,
+        "tabDisplay": "TITLE",
+        "tabs": []
+      }
+    ]
+  },
+  "userScripts": [
+    {
+      "script": {
+        "format": "ws-userscript",
+        "version": 1,
+        "source": "// ==UserScript==\n// @name S\n// ==/UserScript==\n",
+        "requires": [],
+        "resources": {},
+        "sourceUrl": "",
+        "enabled": true,
+        "approvedHosts": [],
+        "installedAt": 0,
+        "updatedAt": 0,
+        "builtin": false
+      },
+      "values": {}
+    },
+    {
+      "script": {
+        "format": "ws-userscript",
+        "version": 1,
+        "source": "// ==UserScript==\n// @name S\n// ==/UserScript==\n// changed\n",
+        "requires": [],
+        "resources": {},
+        "sourceUrl": "",
+        "enabled": true,
+        "approvedHosts": [],
+        "installedAt": 0,
+        "updatedAt": 0,
+        "builtin": false
+      },
+      "values": {}
+    }
+  ],
+  "history": [
+    {
+      "id": 1,
+      "url": "https://a.example",
+      "title": "",
+      "time": 1
+    },
+    {
+      "id": 1,
+      "url": "https://b.example",
+      "title": "",
+      "time": 1
+    }
+  ]
+}

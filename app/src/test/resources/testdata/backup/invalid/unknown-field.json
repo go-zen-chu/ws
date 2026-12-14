@@ -1,0 +1,52 @@
+{
+  "format": "ws-settings",
+  "version": 2,
+  "exportedAt": 1,
+  "appVersion": "test",
+  "passwords": [],
+  "stars": [
+    {
+      "id": "a",
+      "name": "A",
+      "url": "https://a.example",
+      "external": false,
+      "icon": "x"
+    }
+  ],
+  "sessions": {
+    "current": {
+      "name": null,
+      "active": 0,
+      "savedAt": 1,
+      "tabDisplay": "TITLE",
+      "tabs": [
+        {
+          "url": "",
+          "title": "",
+          "favicon": "x"
+        }
+      ]
+    },
+    "named": [],
+    "pinned": []
+  },
+  "userScripts": [
+    {
+      "script": {
+        "format": "ws-userscript",
+        "version": 1,
+        "source": "// ==UserScript==\n// @name S\n// ==/UserScript==\n",
+        "requires": [],
+        "resources": {},
+        "sourceUrl": "",
+        "enabled": true,
+        "approvedHosts": [],
+        "installedAt": 0,
+        "updatedAt": 0,
+        "builtin": false,
+        "extra": 1
+      },
+      "values": {}
+    }
+  ]
+}

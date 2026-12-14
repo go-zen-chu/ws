@@ -1,0 +1,14 @@
+{
+  "format": "ws-settings",
+  "version": 2,
+  "exportedAt": 1,
+  "appVersion": "test",
+  "keymap": {
+    "SHOW_SHORTCUTS": [
+      "39:0",
+      "x",
+      "39:99",
+      5
+    ]
+  }
+}

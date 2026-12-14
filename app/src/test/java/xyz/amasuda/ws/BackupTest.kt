@@ -6,16 +6,12 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
 
 class BackupTest {
     private val ctrlK = KeyBinding.ctrl(KeyEvent.KEYCODE_K)
-
-    private fun backupJson(version: Int = 2, sections: String = "") =
-        """{"format":"ws-settings","version":$version${if (sections.isEmpty()) "" else ",$sections"}}"""
 
     private fun script(name: String, updatedAt: Long = 0, enabled: Boolean = true, builtin: Boolean = false, hosts: Set<String> = emptySet()) =
         UserScript(
@@ -53,14 +49,12 @@ class BackupTest {
         assertEquals(original.exportedAt, decoded.exportedAt)
         assertEquals(original.appVersion, decoded.appVersion)
         assertEquals(original.settings, decoded.settings)
-        assertEquals(original.keymap!!.encode(), decoded.keymap!!.encode())
+        ShortcutAction.entries.forEach { assertEquals(original.keymap!!.bindingsFor(it), decoded.keymap!!.bindingsFor(it)) }
         assertEquals(original.stars, decoded.stars)
         assertEquals(original.sessions, decoded.sessions)
         assertEquals(original.userScripts, decoded.userScripts)
         assertEquals(original.history, decoded.history)
         assertEquals(BackupSection.entries, decoded.sections)
-        assertTrue(decoded.unreadable.isEmpty())
-        assertFalse(decoded.newerVersion)
     }
 
     @Test
@@ -84,66 +78,28 @@ class BackupTest {
     }
 
     @Test
-    fun ifAVersion1FileIsGivenItsShortcutsAndStarsShouldImport() {
-        val v1 = """{"format":"ws-settings","version":1,"keymap":{"SHOW_SHORTCUTS":["${ctrlK.encode()}"]},"stars":[{"id":"a","name":"A","url":"https://a.example"}]}"""
-        val decoded = Backup.decode(v1)
-        assertEquals(listOf(BackupSection.SHORTCUTS, BackupSection.STARS), decoded.sections)
-        assertEquals(listOf(ctrlK), decoded.keymap!!.bindingsFor(ShortcutAction.SHOW_SHORTCUTS))
-        assertNull(decoded.exportedAt)
-    }
-
-    @Test
-    fun ifANewerFileIsGivenUnknownSectionsShouldBeSkipped() {
-        val decoded = Backup.decode(backupJson(version = 9, sections = """"stars":[],"passwords":{"x":1}"""))
-        assertTrue(decoded.newerVersion)
-        assertEquals(listOf(BackupSection.STARS), decoded.sections)
-    }
-
-    @Test
-    fun ifAnotherFileIsGivenItShouldBeRejected() {
-        listOf("not json", "[]", """{"stars":[]}""", backupJson(version = 0), """{"format":"ws-settings","version":"2"}""").forEach {
-            assertThrows(it, IllegalArgumentException::class.java) { Backup.decode(it) }
-        }
-    }
-
-    @Test
-    fun ifASectionIsBrokenTheOthersShouldStillImport() {
-        val decoded = Backup.decode(backupJson(sections = """"stars":{"no":"array"},"keymap":[1],"history":[{"id":1,"url":"https://a.example","time":5}]"""))
-        assertEquals(setOf(BackupSection.STARS, BackupSection.SHORTCUTS), decoded.unreadable)
-        assertEquals(listOf(BackupSection.HISTORY), decoded.sections)
-    }
-
-    @Test
-    fun ifKeysWithoutModifiersAreGivenTheyShouldBeDropped() {
-        val plainK = KeyBinding(KeyEvent.KEYCODE_K).encode()
-        val decoded = Backup.decode(backupJson(sections = """"keymap":{"SHOW_SHORTCUTS":["$plainK","${ctrlK.encode()}"]}"""))
-        assertEquals(listOf(ctrlK), decoded.keymap!!.bindingsFor(ShortcutAction.SHOW_SHORTCUTS))
-        assertEquals(ShortcutAction.NEW_TAB.defaults, decoded.keymap!!.bindingsFor(ShortcutAction.NEW_TAB))
-    }
-
-    @Test
-    fun ifItemsAreNotWebPagesTheyShouldBeDropped() {
-        val decoded = Backup.decode(
-            backupJson(
-                sections = """
-                "stars":[{"id":"a","name":"A","url":"https://a.example"},{"id":"b","name":"B","url":"javascript:alert(1)"}],
-                "history":[{"id":1,"url":"file:///etc/hosts","time":1},{"id":2,"url":"https://a.example","time":2}],
-                "sessions":{"current":null,"named":[{"name":"S","active":5,"savedAt":1,"tabs":[{"url":""},{"url":"content://x"},{"url":"https://a.example"}]}]}
-                """.trimIndent(),
+    fun ifTheDeviceHasDataAFileCannotHoldTheExportShouldLeaveItOutAndStillImport() {
+        val home = TabState("", "")
+        val page = TabState("https://a.example", "A", textZoom = 999)
+        val backup = Backup(
+            exportedAt = 1,
+            appVersion = "x",
+            settings = AppSettings(sidebarWidthDp = 5000, fullscreen = true),
+            keymap = Keymap(mapOf(ShortcutAction.SHOW_SHORTCUTS to listOf(KeyBinding(KeyEvent.KEYCODE_K), ctrlK))),
+            stars = listOf(Star("a", "A", "https://a.example"), Star("j", "J", "javascript:void(0)"), Star("a", "Again", "https://b.example")),
+            sessions = SessionsBackup(
+                Session(null, listOf(TabState("about:blank", ""), home, page), 2, 5),
+                listOf(session("Work", 4, "https://w.example"), session("Work", 3, "https://x.example"), session("", 2)),
             ),
+            history = listOf(visit(2, "https://b.example", 20), visit(1, "file:///etc/hosts", 10), visit(2, "https://c.example", 5)),
         )
-        assertEquals(listOf("a"), decoded.stars!!.map { it.id })
-        assertEquals(listOf("https://a.example"), decoded.history!!.map { it.url })
-        val s = decoded.sessions!!.named.single()
-        assertEquals(listOf("", "https://a.example"), s.tabs.map { it.url })
-        assertEquals(1, s.activeIndex)
-    }
-
-    @Test
-    fun ifSettingsHaveWrongTypesOrUnknownValuesTheyShouldBeLeftOut() {
-        val s = SettingsDto.fromJson(JSONObject("""{"desktopMode":"yes","fullscreen":true,"sidebarWidth":5000,"historyRetention":"DECADE","termuxPlacement":"BOTTOM"}""")).toModel()
-        assertEquals(AppSettings(fullscreen = true, termuxPlacement = TermuxPlacement.BOTTOM), s)
-        assertEquals(2, s.count)
+        val decoded = Backup.decode(backup.encode())
+        assertEquals(AppSettings(fullscreen = true), decoded.settings)
+        assertEquals(listOf(ctrlK), decoded.keymap!!.bindingsFor(ShortcutAction.SHOW_SHORTCUTS))
+        assertEquals(listOf("https://a.example"), decoded.stars!!.map { it.url })
+        assertEquals(Session(null, listOf(home, page.copy(textZoom = TextZoom.LEVELS.last())), 1, 5), decoded.sessions!!.current)
+        assertEquals(listOf(4L), decoded.sessions!!.named.map { it.savedAt })
+        assertEquals(listOf("https://b.example"), decoded.history!!.map { it.url })
     }
 
     @Test
