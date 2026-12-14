@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A browser window with its tab at the top left (like Material's "tab" icon), marking address bar suggestions that switch to an open tab. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="20dp"
+    android:height="20dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M5,4.5 L19,4.5 Q20.5,4.5 20.5,6 L20.5,18 Q20.5,19.5 19,19.5 L5,19.5 Q3.5,19.5 3.5,18 L3.5,6 Q3.5,4.5 5,4.5 Z"
+        android:strokeWidth="2"
+        android:strokeColor="#FFCCCCCC" />
+    <path
+        android:fillColor="#FFCCCCCC"
+        android:pathData="M3.5,4.5 L12.5,4.5 L12.5,9.5 L3.5,9.5 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12.5,9.5 L20.5,9.5"
+        android:strokeWidth="2"
+        android:strokeColor="#FFCCCCCC" />
+</vector>

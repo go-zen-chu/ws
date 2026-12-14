@@ -235,8 +235,8 @@
         <item quantity="one">%d day</item>
         <item quantity="other">%d days</item>
     </plurals>
-    <string name="omnibox_go">Go to this address</string>
-    <string name="omnibox_search">Search the web</string>
+    <string name="omnibox_go">Go to %1$s</string>
+    <string name="omnibox_search">Search the web for %1$s</string>
     <string name="switch_to_tab">Switch to tab</string>
     <string name="open_tab_description">Open tab: %1$s</string>
     <string name="history_visit_description">History: %1$s, visited %2$s, %3$s</string>
