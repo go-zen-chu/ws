@@ -8,6 +8,7 @@ import android.graphics.Rect
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.TextView
 import com.google.android.apps.common.testing.accessibility.framework.AccessibilityCheckPreset
@@ -95,16 +96,54 @@ class AccessibilityTest {
 
     @Test
     @Config(qualifiers = WIDE)
-    fun ifTheHistoryDialogIsOpen_itShouldHaveNoAccessibilityErrors() {
+    fun ifTheHistoryPageIsOpen_itShouldHaveNoAccessibilityErrors() {
         seedSession(TabDisplay.ICON_AND_TITLE)
         seedHistory()
         val activity = launch()
         press(activity, KeyEvent.KEYCODE_H, KeyEvent.META_CTRL_ON)
-        val dialog = ShadowDialog.getLatestDialog()
-        assertNotNull("The history dialog did not open", dialog)
-        val root = dialog.window!!.decorView
-        waitForText(root, "Pull requests")
+        val root = activity.window.decorView
+        waitForText(root, "Kotlin examples")
         assertNoAccessibilityErrors(root)
+    }
+
+    @Test
+    @Config(qualifiers = COMPACT)
+    fun ifThePhoneShowsTheHistoryPage_itShouldHaveNoAccessibilityErrors() {
+        seedHistory()
+        val activity = launch()
+        press(activity, KeyEvent.KEYCODE_H, KeyEvent.META_CTRL_ON)
+        val root = activity.window.decorView
+        waitForText(root, "Kotlin examples")
+        assertNoAccessibilityErrors(root)
+    }
+
+    @Test
+    @Config(qualifiers = WIDE)
+    fun ifTheSettingsPageIsOpen_itShouldHaveNoAccessibilityErrors() {
+        seedSession(TabDisplay.ICON_AND_TITLE)
+        val activity = launch()
+        press(activity, KeyEvent.KEYCODE_COMMA, KeyEvent.META_CTRL_ON)
+        ShadowLooper.idleMainLooper()
+        assertNoAccessibilityErrors(activity)
+    }
+
+    @Test
+    @Config(qualifiers = "ja-$COMPACT")
+    fun ifThePhoneShowsTheSettingsPageInJapanese_itShouldHaveNoAccessibilityErrors() {
+        val activity = launch()
+        press(activity, KeyEvent.KEYCODE_COMMA, KeyEvent.META_CTRL_ON)
+        ShadowLooper.idleMainLooper()
+        assertNoAccessibilityErrors(activity)
+    }
+
+    @Test
+    @Config(qualifiers = WIDE)
+    fun ifTheUserScriptsPageIsOpen_itShouldHaveNoAccessibilityErrors() {
+        seedSession(TabDisplay.ICON_AND_TITLE)
+        val activity = launch()
+        activity.navigateTo(InternalPage.USER_SCRIPTS.url)
+        assertTrue("The built-in Vim keys were not listed", showsTextStartingWith(activity.window.decorView, "ws Vim keys"))
+        assertNoAccessibilityErrors(activity)
     }
 
     @Test
@@ -173,9 +212,24 @@ class AccessibilityTest {
     }
 
     private fun showsText(view: View, text: String): Boolean = when (view) {
-        is TextView -> view.text.toString() == text
+        is TextView -> view.text.toString() == text && view.isShown
         is ViewGroup -> (0 until view.childCount).any { showsText(view.getChildAt(it), text) }
         else -> false
+    }
+
+    private fun showsTextStartingWith(view: View, text: String): Boolean = when (view) {
+        is TextView -> view.text.startsWith(text) && view.isShown
+        is ViewGroup -> (0 until view.childCount).any { showsTextStartingWith(view.getChildAt(it), text) }
+        else -> false
+    }
+
+    /** Types [url] into the address bar and presses Enter, as a user would. */
+    private fun Activity.navigateTo(url: String) {
+        val address = findEditText(window.decorView)!!
+        address.requestFocus()
+        address.setText(url)
+        address.onEditorAction(EditorInfo.IME_ACTION_GO)
+        ShadowLooper.idleMainLooper()
     }
 
     private fun prefs() = RuntimeEnvironment.getApplication().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
