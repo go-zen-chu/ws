@@ -1,0 +1,99 @@
+{
+  "format": "ws-settings",
+  "version": 2,
+  "exportedAt": 1765600000000,
+  "appVersion": "0.1.151",
+  "settings": {
+    "desktopMode": false,
+    "fullscreen": true,
+    "sidebarVisible": true,
+    "sidebarVisibleCompact": false,
+    "sidebarWidth": 300,
+    "historyRetention": "FOREVER",
+    "termuxPlacement": "BOTTOM"
+  },
+  "keymap": {
+    "SHOW_SHORTCUTS": ["39:1"],
+    "CLOSE_TAB": [],
+    "OPEN_TERMUX": ["48:12", "131:0"]
+  },
+  "stars": [
+    {"id": "github", "name": "GitHub", "url": "https://github.com", "external": false},
+    {"id": "mail", "name": "Mail", "url": "https://mail.example/inbox?tab=1#top", "external": true}
+  ],
+  "sessions": {
+    "current": {
+      "name": null,
+      "active": 1,
+      "savedAt": 1765590000000,
+      "tabDisplay": "ICON",
+      "tabs": [
+        {"url": "", "title": ""},
+        {"url": "https://github.com/pulls", "title": "Pull requests", "textZoom": 125, "pinned": true},
+        {"url": "https://github.com/go-zen-chu/ws", "title": "ws", "group": "g1"},
+        {"url": "https://docs.example/a", "title": "Doc A", "group": "g2"}
+      ],
+      "groups": [
+        {"id": "g1", "name": "Work", "collapsed": true, "color": "blue"},
+        {"id": "g2", "name": "Docs"}
+      ]
+    },
+    "named": [
+      {
+        "name": "Review",
+        "active": 0,
+        "savedAt": 1765580000000,
+        "tabDisplay": "ICON_AND_TITLE",
+        "tabs": [{"url": "https://github.com/notifications", "title": "Notifications", "textZoom": 90}]
+      },
+      {
+        "name": "Autosave 2026/12/13 10:00",
+        "active": 0,
+        "savedAt": 1765570000000,
+        "tabDisplay": "TITLE",
+        "tabs": [{"url": "https://grey.example", "title": "Grey", "group": "g3"}],
+        "groups": [{"id": "g3", "name": "", "color": "grey"}],
+        "autosave": true
+      }
+    ]
+  },
+  "userScripts": [
+    {
+      "script": {
+        "format": "ws-userscript",
+        "version": 1,
+        "source": "// ==UserScript==\n// @name ws Vim keys\n// @namespace https://github.com/go-zen-chu/ws\n// @match *://*/*\n// ==/UserScript==\n",
+        "requires": [],
+        "resources": {},
+        "sourceUrl": "",
+        "enabled": false,
+        "approvedHosts": [],
+        "installedAt": 1765000000000,
+        "updatedAt": 1765100000000,
+        "builtin": true
+      },
+      "values": {"disabledSites": ["mail.example", "docs.example"]}
+    },
+    {
+      "script": {
+        "format": "ws-userscript",
+        "version": 1,
+        "source": "// ==UserScript==\n// @name Tidy\n// @namespace https://tidy.example\n// @require https://cdn.example/lib.js\n// @resource icon https://cdn.example/icon.png\n// ==/UserScript==\nconsole.log('tidy');\n",
+        "requires": ["window.lib = 1;"],
+        "resources": {"icon": {"url": "https://cdn.example/icon.png", "mimeType": "image/png", "base64": "iVBORw0KGgo="}},
+        "sourceUrl": "https://tidy.example/tidy.user.js",
+        "enabled": true,
+        "approvedHosts": ["api.example", "b.example"],
+        "installedAt": 1765200000000,
+        "updatedAt": 1765300000000,
+        "builtin": false
+      },
+      "values": {"count": 3, "flag": true, "name": "x", "nothing": null, "ratio": 1.5, "nested": {"list": [1, "two"]}}
+    }
+  ],
+  "history": [
+    {"id": 3, "url": "https://github.com/pulls", "title": "Pull requests", "time": 1765590000000},
+    {"id": 2, "url": "https://docs.example/a", "title": "", "time": 1765580000000},
+    {"id": 1, "url": "http://old.example/", "title": "Old", "time": 1765500000000}
+  ]
+}
