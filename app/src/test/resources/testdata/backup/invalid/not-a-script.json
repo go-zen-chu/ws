@@ -1,0 +1,24 @@
+{
+  "format": "ws-settings",
+  "version": 2,
+  "exportedAt": 1,
+  "appVersion": "test",
+  "userScripts": [
+    {
+      "script": {
+        "format": "ws-userscript",
+        "version": 1,
+        "source": "console.log(1);\n",
+        "requires": [],
+        "resources": {},
+        "sourceUrl": "",
+        "enabled": true,
+        "approvedHosts": [],
+        "installedAt": 0,
+        "updatedAt": 0,
+        "builtin": false
+      },
+      "values": {}
+    }
+  ]
+}

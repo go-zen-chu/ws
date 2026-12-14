@@ -2,23 +2,28 @@ package xyz.amasuda.ws
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URI
 
 /*
  * The backup file's sections as the file spells them. These DTOs and their mappers are the only code that knows the
  * file's field names and value spellings, so changing how the app stores a model never changes the file by accident.
- * Readers ignore fields they do not know; see "Backup file versions" in docs/PROJECT.md for when to bump the version.
+ * Reading is strict: every field is checked through [StrictObject], and any problem rejects the whole file (see
+ * "Backup file versions and validation" in docs/PROJECT.md). Writing leaves out what reading would refuse, so an
+ * export always imports.
  */
 
-/** Upgrades a backup file's JSON from an older version to [Backup.VERSION], one version at a time, before it is mapped. */
+/** Upgrades a backup file's JSON from an older supported version to [Backup.VERSION], one version at a time. */
 object BackupMigrations {
+    /** The oldest version this app reads; older files are refused. */
+    const val OLDEST_READABLE = 2
+
     /** The step at key n turns a version n file into a version n + 1 file. */
     private val steps: Map<Int, (JSONObject) -> JSONObject> = mapOf(
-        1 to ::v1ToV2,
-        // 2 to ::v2ToV3 goes here when version 3 changes the shape of a section.
+        // 2 to ::v2ToV3 goes here when version 3 is introduced.
     )
 
-    /** Every version that can be read (newer files are read as the current one, see [Backup.decode]). */
-    val readable: IntRange get() = 1..Backup.VERSION
+    /** Whether a step from [version] to the next one exists. */
+    fun hasStep(version: Int): Boolean = version in steps
 
     fun migrate(json: JSONObject, from: Int): JSONObject {
         var migrated = json
@@ -28,9 +33,193 @@ object BackupMigrations {
         }
         return migrated
     }
+}
 
-    /** Version 1 held only `keymap` and `stars`, already in the version 2 shape; version 2 added the other sections. */
-    private fun v1ToV2(json: JSONObject): JSONObject = JSONObject(json.toString()).put("version", 2)
+/** Why a backup file was refused; [messageRes] takes the problem's path and detail. */
+enum class BackupProblemKind(val messageRes: Int) {
+    NOT_JSON(R.string.backup_problem_not_json),
+    NOT_BACKUP(R.string.backup_problem_not_backup),
+    NEWER_VERSION(R.string.backup_problem_newer_version),
+    UNSUPPORTED_VERSION(R.string.backup_problem_unsupported_version),
+    MISSING(R.string.backup_problem_missing),
+    WRONG_TYPE(R.string.backup_problem_wrong_type),
+    UNKNOWN_FIELD(R.string.backup_problem_unknown_field),
+    UNKNOWN_VALUE(R.string.backup_problem_unknown_value),
+    OUT_OF_RANGE(R.string.backup_problem_out_of_range),
+    TOO_MANY(R.string.backup_problem_too_many),
+    NOT_WEB_URL(R.string.backup_problem_not_web_url),
+    DUPLICATE(R.string.backup_problem_duplicate),
+    NOT_A_USER_SCRIPT(R.string.backup_problem_not_a_user_script),
+    INVALID_KEY(R.string.backup_problem_invalid_key),
+}
+
+/** One problem found in a file: where ([path], e.g. `stars[2].url`), what, and a detail such as the expected type. */
+data class BackupProblem(val path: String, val kind: BackupProblemKind, val detail: String = "")
+
+/** Thrown when a file cannot be imported; nothing of it is imported. */
+class BackupRejectedException(val problems: List<BackupProblem>) :
+    IllegalArgumentException(problems.joinToString("; ") { "${it.path}: ${it.kind} ${it.detail}".trim() })
+
+/** Collects the problems found while reading one file. */
+class BackupProblems {
+    private val found = mutableListOf<BackupProblem>()
+    val all: List<BackupProblem> get() = found
+
+    fun add(path: String, kind: BackupProblemKind, detail: String = "") {
+        if (found.size < MAX) found += BackupProblem(path, kind, detail)
+    }
+
+    private companion object {
+        /** Enough to show what is wrong without reading a whole broken file into the dialog. */
+        const val MAX = 100
+    }
+}
+
+/**
+ * A JSON object read strictly: each read names its field and expected type, a missing or mistyped field is a problem,
+ * and [finish] reports every field nobody asked for. Reads return a placeholder after a problem so reading can go on
+ * and find the other problems; the result is never used, since any problem rejects the file.
+ */
+class StrictObject(private val o: JSONObject, val path: String, val problems: BackupProblems) {
+    private val read = mutableSetOf<String>()
+
+    fun at(key: String) = if (path.isEmpty()) key else "$path.$key"
+
+    fun has(key: String): Boolean = o.has(key)
+
+    private fun raw(key: String, required: Boolean): Any? {
+        read += key
+        if (!o.has(key)) {
+            if (required) problems.add(at(key), BackupProblemKind.MISSING)
+            return null
+        }
+        return o.get(key)
+    }
+
+    private inline fun <reified T> typed(key: String, required: Boolean, type: String): T? {
+        val v = raw(key, required) ?: return null
+        if (v is T) return v
+        problems.add(at(key), BackupProblemKind.WRONG_TYPE, type)
+        return null
+    }
+
+    fun string(key: String): String = typed<String>(key, true, TYPE_STRING).orEmpty()
+    fun optString(key: String): String? = typed(key, false, TYPE_STRING)
+    fun bool(key: String): Boolean = typed<Boolean>(key, true, TYPE_BOOLEAN) ?: false
+    fun optBool(key: String): Boolean? = typed(key, false, TYPE_BOOLEAN)
+    fun long(key: String): Long = integer(key, true) ?: 0L
+    fun optLong(key: String): Long? = integer(key, false)
+    fun int(key: String): Int = intOf(key, true) ?: 0
+    fun optInt(key: String): Int? = intOf(key, false)
+
+    /** A string or JSON null (null either way). */
+    fun nullableString(key: String): String? {
+        val v = raw(key, true)
+        if (v == null || v == JSONObject.NULL || v is String) return v as? String
+        problems.add(at(key), BackupProblemKind.WRONG_TYPE, TYPE_STRING)
+        return null
+    }
+
+    fun obj(key: String): StrictObject? = typed<JSONObject>(key, true, TYPE_OBJECT)?.let { StrictObject(it, at(key), problems) }
+
+    /** An object or JSON null. */
+    fun nullableObj(key: String): StrictObject? {
+        val v = raw(key, true)
+        if (v == null || v == JSONObject.NULL) return null
+        if (v is JSONObject) return StrictObject(v, at(key), problems)
+        problems.add(at(key), BackupProblemKind.WRONG_TYPE, TYPE_OBJECT)
+        return null
+    }
+
+    fun array(key: String, max: Int): StrictArray? = arrayOf(key, true, max)
+    fun optArray(key: String, max: Int): StrictArray? = arrayOf(key, false, max)
+
+    private fun arrayOf(key: String, required: Boolean, max: Int): StrictArray? {
+        val arr = typed<JSONArray>(key, required, TYPE_ARRAY) ?: return null
+        if (arr.length() > max) problems.add(at(key), BackupProblemKind.TOO_MANY, max.toString())
+        return StrictArray(arr, at(key), problems)
+    }
+
+    /** Every field as raw JSON, for free-form maps such as a script's values; they all count as read. */
+    fun entries(): Map<String, Any> = o.keys().asSequence().toList().onEach { read += it }.associateWith { o.get(it) }
+
+    /** Reports the fields this version does not know. */
+    fun finish() {
+        o.keys().asSequence().filter { it !in read }.sorted().forEach { problems.add(at(it), BackupProblemKind.UNKNOWN_FIELD) }
+    }
+
+    private fun integer(key: String, required: Boolean): Long? {
+        val v = raw(key, required) ?: return null
+        if (v is Int || v is Long) return (v as Number).toLong()
+        problems.add(at(key), BackupProblemKind.WRONG_TYPE, TYPE_INTEGER)
+        return null
+    }
+
+    private fun intOf(key: String, required: Boolean): Int? {
+        val v = integer(key, required) ?: return null
+        if (v in Int.MIN_VALUE..Int.MAX_VALUE) return v.toInt()
+        problems.add(at(key), BackupProblemKind.OUT_OF_RANGE, "${Int.MIN_VALUE}..${Int.MAX_VALUE}")
+        return null
+    }
+
+    companion object {
+        const val TYPE_STRING = "string"
+        const val TYPE_BOOLEAN = "boolean"
+        const val TYPE_INTEGER = "integer"
+        const val TYPE_OBJECT = "object"
+        const val TYPE_ARRAY = "array"
+    }
+}
+
+/** A JSON array read strictly, element by element. */
+class StrictArray(private val arr: JSONArray, val path: String, val problems: BackupProblems) {
+    fun at(index: Int) = "$path[$index]"
+
+    /** Reads each element as an object with [read], then reports its unknown fields; results keep their indexes. */
+    fun <T> objects(read: (StrictObject) -> T): List<IndexedValue<T>> = (0 until arr.length()).mapNotNull { i ->
+        val v = arr.get(i)
+        if (v is JSONObject) {
+            val item = StrictObject(v, at(i), problems)
+            IndexedValue(i, read(item)).also { item.finish() }
+        } else {
+            problems.add(at(i), BackupProblemKind.WRONG_TYPE, StrictObject.TYPE_OBJECT)
+            null
+        }
+    }
+
+    fun strings(): List<String> = (0 until arr.length()).mapNotNull { i ->
+        arr.get(i) as? String ?: null.also { problems.add(at(i), BackupProblemKind.WRONG_TYPE, StrictObject.TYPE_STRING) }
+    }
+
+    /** Reads a list of objects, reporting a duplicate [key] at the item that repeats it. */
+    fun <T> uniqueObjects(read: (StrictObject) -> T, key: (T) -> Any?): List<T> {
+        val items = objects(read)
+        val seen = mutableSetOf<Any?>()
+        items.forEach { (i, item) ->
+            val k = key(item)
+            if (!seen.add(k)) problems.add(at(i), BackupProblemKind.DUPLICATE, k.toString())
+        }
+        return items.map { it.value }
+    }
+}
+
+/** Value checks shared by the sections. */
+private object Check {
+    fun isWebUrl(url: String): Boolean = runCatching { URI(url).scheme }.getOrNull()?.lowercase() in setOf("http", "https")
+
+    fun webUrl(r: StrictObject, key: String, url: String, allowEmpty: Boolean = false) {
+        if (allowEmpty && url.isEmpty()) return
+        if (r.has(key) && !isWebUrl(url)) r.problems.add(r.at(key), BackupProblemKind.NOT_WEB_URL)
+    }
+
+    fun range(r: StrictObject, key: String, value: Long, range: LongRange) {
+        if (value !in range) r.problems.add(r.at(key), BackupProblemKind.OUT_OF_RANGE, "${range.first}..${range.last}")
+    }
+
+    fun <T> known(r: StrictObject, key: String, name: String?, names: Map<String, T>): T? {
+        if (name == null) return null
+        return names[name] ?: null.also { r.problems.add(r.at(key), BackupProblemKind.UNKNOWN_VALUE, name) }
+    }
 }
 
 /** The spellings of enum values in the file, kept apart from the enums' Kotlin names. */
@@ -115,8 +304,8 @@ data class SettingsDto(
     val sidebarVisible: Boolean?,
     val sidebarVisibleCompact: Boolean?,
     val sidebarWidth: Int?,
-    val historyRetention: String?,
-    val termuxPlacement: String?,
+    val historyRetention: HistoryRetention?,
+    val termuxPlacement: TermuxPlacement?,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .putOpt("desktopMode", desktopMode)
@@ -124,62 +313,72 @@ data class SettingsDto(
         .putOpt("sidebarVisible", sidebarVisible)
         .putOpt("sidebarVisibleCompact", sidebarVisibleCompact)
         .putOpt("sidebarWidth", sidebarWidth)
-        .putOpt("historyRetention", historyRetention)
-        .putOpt("termuxPlacement", termuxPlacement)
+        .putOpt("historyRetention", historyRetention?.let(FileNames::of))
+        .putOpt("termuxPlacement", termuxPlacement?.let(FileNames::of))
 
-    /** Values of the wrong type, out of range or unknown to this version are left out. */
-    fun toModel() = AppSettings(
-        desktopMode = desktopMode,
-        fullscreen = fullscreen,
-        sidebarVisible = sidebarVisible,
-        sidebarVisibleCompact = sidebarVisibleCompact,
-        sidebarWidthDp = sidebarWidth?.takeIf { it in SidebarWidth.MIN_DP..SidebarWidth.MAX_DP },
-        historyRetention = FileNames.retentions[historyRetention],
-        termuxPlacement = FileNames.placements[termuxPlacement],
-    )
+    fun toModel() = AppSettings(desktopMode, fullscreen, sidebarVisible, sidebarVisibleCompact, sidebarWidth, historyRetention, termuxPlacement)
 
     companion object {
+        private val WIDTHS = SidebarWidth.MIN_DP.toLong()..SidebarWidth.MAX_DP
+
+        /** A width outside the allowed range is left out, so the export always passes [read]. */
         fun from(s: AppSettings) = SettingsDto(
-            s.desktopMode, s.fullscreen, s.sidebarVisible, s.sidebarVisibleCompact, s.sidebarWidthDp,
-            s.historyRetention?.let(FileNames::of), s.termuxPlacement?.let(FileNames::of),
+            s.desktopMode, s.fullscreen, s.sidebarVisible, s.sidebarVisibleCompact,
+            s.sidebarWidthDp?.takeIf { it.toLong() in WIDTHS }, s.historyRetention, s.termuxPlacement,
         )
 
-        fun fromJson(o: JSONObject) = SettingsDto(
-            o.opt("desktopMode") as? Boolean,
-            o.opt("fullscreen") as? Boolean,
-            o.opt("sidebarVisible") as? Boolean,
-            o.opt("sidebarVisibleCompact") as? Boolean,
-            (o.opt("sidebarWidth") as? Number)?.toInt(),
-            o.opt("historyRetention") as? String,
-            o.opt("termuxPlacement") as? String,
+        fun read(r: StrictObject) = SettingsDto(
+            desktopMode = r.optBool("desktopMode"),
+            fullscreen = r.optBool("fullscreen"),
+            sidebarVisible = r.optBool("sidebarVisible"),
+            sidebarVisibleCompact = r.optBool("sidebarVisibleCompact"),
+            sidebarWidth = r.optInt("sidebarWidth")?.also { Check.range(r, "sidebarWidth", it.toLong(), WIDTHS) },
+            historyRetention = Check.known(r, "historyRetention", r.optString("historyRetention"), FileNames.retentions),
+            termuxPlacement = Check.known(r, "termuxPlacement", r.optString("termuxPlacement"), FileNames.placements),
         )
     }
 }
 
-/** `keymap`: only the actions changed from their defaults, each with its keys as `"<Android key code>:<modifier bits>"`. */
-data class KeymapDto(val actions: Map<String, List<String>>) {
-    fun toJson(): JSONObject = JSONObject().apply { actions.forEach { (name, keys) -> put(name, JSONArray(keys)) } }
+/**
+ * `keymap`: only the actions changed from their defaults, each with its keys as `"<Android key code>:<modifier bits>"`
+ * (Ctrl 1, Shift 2, Alt 4, Meta 8). Every key must be usable as a shortcut (see [KeyBinding.isUsableShortcut]).
+ */
+data class KeymapDto(val actions: Map<ShortcutAction, List<KeyBinding>>) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        actions.forEach { (action, keys) -> put(FileNames.of(action), JSONArray(keys.map(::keyText))) }
+    }
 
-    /** Actions this version does not have and keys it cannot read are skipped. */
-    fun toModel(): Keymap = Keymap(
-        actions.mapNotNull { (name, keys) -> FileNames.actions[name]?.let { it to keys.mapNotNull(::keyOf) } }.toMap(),
-    )
+    fun toModel(): Keymap = Keymap(actions)
 
     companion object {
         // Modifier bits in the file; they happen to match KeyBinding's today but are mapped one by one.
         private val MODIFIERS = listOf(1 to KeyBinding.CTRL, 2 to KeyBinding.SHIFT, 4 to KeyBinding.ALT, 8 to KeyBinding.META)
+        private const val ALL_BITS = 15
+        private const val MAX_KEYS = 16
 
+        /** Keys the app could not have assigned are left out, so the export always passes [read]. */
         fun from(keymap: Keymap) = KeymapDto(
             ShortcutAction.entries.filter { keymap.bindingsFor(it) != it.defaults }
-                .associate { action -> FileNames.of(action) to keymap.bindingsFor(action).map(::keyText) },
+                .associateWith { action -> keymap.bindingsFor(action).filter { it.isUsableShortcut() }.take(MAX_KEYS) },
         )
 
-        /** An action whose keys are not a list is skipped, like one this version does not know. */
-        fun fromJson(o: JSONObject) = KeymapDto(
-            o.keys().asSequence().mapNotNull { name ->
-                o.optJSONArray(name)?.let { keys -> name to List(keys.length()) { keys.optString(it) } }
-            }.toMap(),
-        )
+        fun read(r: StrictObject): KeymapDto {
+            val actions = r.entries().mapNotNull { (name, value) ->
+                val action = FileNames.actions[name]
+                    ?: return@mapNotNull null.also { r.problems.add(r.at(name), BackupProblemKind.UNKNOWN_VALUE, name) }
+                if (value !is JSONArray) {
+                    r.problems.add(r.at(name), BackupProblemKind.WRONG_TYPE, StrictObject.TYPE_ARRAY)
+                    return@mapNotNull null
+                }
+                if (value.length() > MAX_KEYS) r.problems.add(r.at(name), BackupProblemKind.TOO_MANY, MAX_KEYS.toString())
+                val keys = StrictArray(value, r.at(name), r.problems).strings().mapIndexedNotNull { i, text ->
+                    keyOf(text)?.takeIf { it.isUsableShortcut() }
+                        ?: null.also { r.problems.add("${r.at(name)}[$i]", BackupProblemKind.INVALID_KEY, text) }
+                }
+                action to keys
+            }
+            return KeymapDto(actions.toMap())
+        }
 
         private fun keyText(key: KeyBinding): String {
             val bits = MODIFIERS.filter { (_, mod) -> key.modifiers and mod != 0 }.sumOf { (bit, _) -> bit }
@@ -189,14 +388,14 @@ data class KeymapDto(val actions: Map<String, List<String>>) {
         private fun keyOf(text: String): KeyBinding? {
             val parts = text.split(':')
             if (parts.size != 2) return null
-            val keyCode = parts[0].toIntOrNull() ?: return null
-            val bits = parts[1].toIntOrNull() ?: return null
+            val keyCode = parts[0].toIntOrNull()?.takeIf { it > 0 } ?: return null
+            val bits = parts[1].toIntOrNull()?.takeIf { it in 0..ALL_BITS } ?: return null
             return KeyBinding(keyCode, MODIFIERS.filter { (bit, _) -> bits and bit != 0 }.fold(0) { acc, (_, mod) -> acc or mod })
         }
     }
 }
 
-/** One entry of `stars`. */
+/** One entry of `stars`; the URL must be a web page. */
 data class StarDto(val id: String, val name: String, val url: String, val external: Boolean) {
     fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("url", url).put("external", external)
 
@@ -205,12 +404,18 @@ data class StarDto(val id: String, val name: String, val url: String, val extern
     companion object {
         fun from(s: Star) = StarDto(s.id, s.name, s.url, s.external)
 
-        /** Throws [org.json.JSONException] without an id, name or URL. */
-        fun fromJson(o: JSONObject) = StarDto(o.getString("id"), o.getString("name"), o.getString("url"), o.optBoolean("external"))
+        fun exportable(s: Star): Boolean = Check.isWebUrl(s.url)
+
+        fun read(r: StrictObject) = StarDto(
+            id = r.string("id"),
+            name = r.string("name"),
+            url = r.string("url").also { Check.webUrl(r, "url", it) },
+            external = r.bool("external"),
+        )
     }
 }
 
-/** A tab inside a session; defaults are left out of the file. */
+/** A tab inside a session; the URL is a web page or empty (the home screen). Defaults are left out of the file. */
 data class TabDto(val url: String, val title: String, val textZoom: Int, val pinned: Boolean, val group: String?) {
     fun toJson(): JSONObject = JSONObject().put("url", url).put("title", title).apply {
         if (textZoom != DEFAULT_ZOOM) put("textZoom", textZoom)
@@ -218,47 +423,53 @@ data class TabDto(val url: String, val title: String, val textZoom: Int, val pin
         if (group != null) put("group", group)
     }
 
-    fun toModel() = TabState(url, title, TextZoom.clamp(textZoom), pinned, group)
+    fun toModel() = TabState(url, title, textZoom, pinned, group)
 
     companion object {
         private const val DEFAULT_ZOOM = 100
+        private val ZOOMS = TextZoom.LEVELS.first().toLong()..TextZoom.LEVELS.last()
 
-        fun from(t: TabState) = TabDto(t.url, t.title, t.textZoom, t.pinned, t.group)
+        fun from(t: TabState) = TabDto(t.url, t.title, TextZoom.clamp(t.textZoom), t.pinned, t.group)
 
-        fun fromJson(o: JSONObject) = TabDto(
-            o.optString("url"),
-            o.optString("title"),
-            o.optInt("textZoom", DEFAULT_ZOOM),
-            o.optBoolean("pinned"),
-            if (o.isNull("group")) null else o.optString("group").ifEmpty { null },
+        fun exportable(t: TabState): Boolean = t.url.isEmpty() || Check.isWebUrl(t.url)
+
+        fun read(r: StrictObject) = TabDto(
+            url = r.string("url").also { Check.webUrl(r, "url", it, allowEmpty = true) },
+            title = r.string("title"),
+            textZoom = (r.optInt("textZoom") ?: DEFAULT_ZOOM).also { Check.range(r, "textZoom", it.toLong(), ZOOMS) },
+            pinned = r.optBool("pinned") ?: false,
+            group = r.optString("group"),
         )
     }
 }
 
-/** A tab group inside a session; `color` is a palette name such as `"blue"`. */
-data class GroupDto(val id: String, val name: String, val collapsed: Boolean, val color: String?) {
+/** A tab group inside a session; `color` is a palette name such as `"blue"`, absent for an automatic color. */
+data class GroupDto(val id: String, val name: String, val collapsed: Boolean, val color: GroupColor?) {
     fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).apply {
         if (collapsed) put("collapsed", true)
-        if (color != null) put("color", color)
+        if (color != null) put("color", FileNames.of(color))
     }
 
-    /** An unknown color is dropped; the app then picks one. */
-    fun toModel() = TabGroup(id, name, collapsed, FileNames.colors[color])
+    fun toModel() = TabGroup(id, name, collapsed, color)
 
     companion object {
-        fun from(g: TabGroup) = GroupDto(g.id, g.name, g.collapsed, g.color?.let(FileNames::of))
+        fun from(g: TabGroup) = GroupDto(g.id, g.name, g.collapsed, g.color)
 
-        /** Throws [org.json.JSONException] without an id. */
-        fun fromJson(o: JSONObject) = GroupDto(o.getString("id"), o.optString("name"), o.optBoolean("collapsed"), o.optString("color").ifEmpty { null })
+        fun read(r: StrictObject) = GroupDto(
+            id = r.string("id"),
+            name = r.string("name"),
+            collapsed = r.optBool("collapsed") ?: false,
+            color = Check.known(r, "color", r.optString("color"), FileNames.colors),
+        )
     }
 }
 
-/** A session; `groups` is left out when empty and `autosave` when false. */
+/** A session; `groups` is left out when empty and `autosave` when false. `active` is the index of a tab. */
 data class SessionDto(
     val name: String?,
     val active: Int,
     val savedAt: Long,
-    val tabDisplay: String?,
+    val tabDisplay: TabDisplay,
     val tabs: List<TabDto>,
     val groups: List<GroupDto>,
     val autosave: Boolean,
@@ -267,60 +478,69 @@ data class SessionDto(
         .put("name", name ?: JSONObject.NULL)
         .put("active", active)
         .put("savedAt", savedAt)
-        .putOpt("tabDisplay", tabDisplay)
+        .put("tabDisplay", FileNames.of(tabDisplay))
         .put("tabs", JSONArray().apply { tabs.forEach { put(it.toJson()) } })
         .apply { if (groups.isNotEmpty()) put("groups", JSONArray().apply { groups.forEach { put(it.toJson()) } }) }
         .apply { if (autosave) put("autosave", true) }
 
-    fun toModel() = Session(
-        name = name,
-        tabs = tabs.map { it.toModel() },
-        activeIndex = active,
-        savedAt = savedAt,
-        tabDisplay = FileNames.displays[tabDisplay] ?: TabDisplay.DEFAULT,
-        groups = groups.map { it.toModel() },
-        autosave = autosave,
-    )
+    fun toModel() = Session(name, tabs.map { it.toModel() }, active, savedAt, tabDisplay, groups.map { it.toModel() }, autosave)
 
     companion object {
-        fun from(s: Session) = SessionDto(
-            s.name, s.activeIndex, s.savedAt, FileNames.of(s.tabDisplay),
-            s.tabs.map(TabDto::from), s.groups.map(GroupDto::from), s.autosave,
-        )
+        const val MAX_TABS = 1000
+        const val MAX_GROUPS = 1000
 
-        /** Throws [org.json.JSONException] when a tab or group is not an object or a group has no id. */
-        fun fromJson(o: JSONObject): SessionDto {
-            val tabs = o.optJSONArray("tabs") ?: JSONArray()
-            val groups = o.optJSONArray("groups") ?: JSONArray()
+        /** Tabs that are not web pages are left out and the active index kept on a tab, so the export always passes [read]. */
+        fun from(s: Session): SessionDto {
+            val kept = s.tabs.filter(TabDto::exportable).take(MAX_TABS)
+            val active = kept.indexOf(s.tabs.getOrNull(s.activeIndex)).coerceAtLeast(0)
+            val groups = s.groups.distinctBy { it.id }.take(MAX_GROUPS)
+            return SessionDto(s.name, active, s.savedAt, s.tabDisplay, kept.map(TabDto::from), groups.map(GroupDto::from), s.autosave)
+        }
+
+        /** [named] sessions need a name; the open session's is a string or null. */
+        fun read(r: StrictObject, named: Boolean): SessionDto {
+            val name = if (named) {
+                r.string("name").also { if (r.has("name") && it.isBlank()) r.problems.add(r.at("name"), BackupProblemKind.MISSING) }
+            } else {
+                r.nullableString("name")
+            }
+            val tabs = r.array("tabs", MAX_TABS)?.objects(TabDto::read).orEmpty().map { it.value }
+            val active = r.int("active")
+            Check.range(r, "active", active.toLong(), 0L..(tabs.size - 1).coerceAtLeast(0).toLong())
             return SessionDto(
-                name = if (o.isNull("name")) null else o.optString("name"),
-                active = o.optInt("active"),
-                savedAt = o.optLong("savedAt"),
-                tabDisplay = o.optString("tabDisplay").ifEmpty { null },
-                tabs = List(tabs.length()) { TabDto.fromJson(tabs.getJSONObject(it)) },
-                groups = List(groups.length()) { GroupDto.fromJson(groups.getJSONObject(it)) },
-                autosave = o.optBoolean("autosave"),
+                name = name,
+                active = active,
+                savedAt = r.long("savedAt"),
+                tabDisplay = Check.known(r, "tabDisplay", r.string("tabDisplay").takeIf { r.has("tabDisplay") }, FileNames.displays)
+                    ?: TabDisplay.DEFAULT,
+                tabs = tabs,
+                groups = r.optArray("groups", MAX_GROUPS)?.uniqueObjects(GroupDto::read) { it.id }.orEmpty(),
+                autosave = r.optBool("autosave") ?: false,
             )
         }
     }
 }
 
-/** `sessions`: the session that was open (`current`, may be null) and the named ones (`named`). */
-data class SessionsDto(val current: SessionDto?, val named: List<SessionDto?>) {
+/** `sessions`: the session that was open (`current`, may be null) and the named ones (`named`, unique names). */
+data class SessionsDto(val current: SessionDto?, val named: List<SessionDto>) {
     fun toJson(): JSONObject = JSONObject()
         .put("current", current?.toJson() ?: JSONObject.NULL)
-        .put("named", JSONArray().apply { named.filterNotNull().forEach { put(it.toJson()) } })
+        .put("named", JSONArray().apply { named.forEach { put(it.toJson()) } })
+
+    fun toModel() = SessionsBackup(current?.toModel(), named.map { it.toModel() })
 
     companion object {
-        fun from(s: SessionsBackup) = SessionsDto(s.current?.let(SessionDto::from), s.named.map(SessionDto::from))
+        const val MAX_SESSIONS = 500
 
-        /** A named session that cannot be read is null; a broken `current` throws [org.json.JSONException]. */
-        fun fromJson(o: JSONObject): SessionsDto {
-            val named = o.optJSONArray("named") ?: JSONArray()
-            return SessionsDto(
-                o.optJSONObject("current")?.let(SessionDto::fromJson),
-                List(named.length()) { i -> runCatching { SessionDto.fromJson(named.getJSONObject(i)) }.getOrNull() },
-            )
+        fun from(s: SessionsBackup) = SessionsDto(
+            s.current?.let(SessionDto::from),
+            s.named.filter { !it.name.isNullOrBlank() }.distinctBy { it.name }.take(MAX_SESSIONS).map(SessionDto::from),
+        )
+
+        fun read(r: StrictObject): SessionsDto {
+            val current = r.nullableObj("current")?.let { c -> SessionDto.read(c, named = false).also { c.finish() } }
+            val named = r.array("named", MAX_SESSIONS)?.uniqueObjects({ SessionDto.read(it, named = true) }) { it.name }.orEmpty()
+            return SessionsDto(current, named)
         }
     }
 }
@@ -330,13 +550,13 @@ data class ScriptResourceDto(val url: String, val mimeType: String, val base64: 
     fun toJson(): JSONObject = JSONObject().put("url", url).put("mimeType", mimeType).put("base64", base64)
 
     companion object {
-        fun fromJson(o: JSONObject) = ScriptResourceDto(o.getString("url"), o.optString("mimeType"), o.getString("base64"))
+        fun read(r: StrictObject) = ScriptResourceDto(r.string("url"), r.string("mimeType"), r.string("base64"))
     }
 }
 
 /**
- * One entry of `userScripts`: the script (`script`) and its `GM_setValue` values (`values`, any JSON). The script
- * object carries `"format": "ws-userscript", "version": 1` as version 2 files always have; readers do not need them.
+ * One entry of `userScripts`: the script (`script`, marked `"format": "ws-userscript", "version": 1`) and its
+ * `GM_setValue` values (`values`, any JSON). The source must have a `==UserScript==` block with a name.
  */
 data class ScriptDto(
     val source: String,
@@ -351,6 +571,9 @@ data class ScriptDto(
     /** Each value as JSON text. */
     val values: Map<String, String>,
 ) {
+    /** The script's id, or null when the source is not a user script. */
+    val id: String? get() = runCatching { UserScriptMeta.parse(source).id }.getOrNull()
+
     fun toJson(): JSONObject {
         val script = JSONObject()
             .put("format", SCRIPT_FORMAT)
@@ -369,7 +592,6 @@ data class ScriptDto(
             .put("values", JSONObject().apply { values.forEach { (key, json) -> put(key, JSONArray("[$json]").get(0)) } })
     }
 
-    /** Throws [IllegalArgumentException] when the source has no `==UserScript==` block with a name. */
     fun toModel() = ScriptBackup(
         UserScript(
             source = source,
@@ -387,7 +609,8 @@ data class ScriptDto(
 
     companion object {
         private const val SCRIPT_FORMAT = "ws-userscript"
-        private const val SCRIPT_VERSION = 1
+        private const val SCRIPT_VERSION = 1L
+        private const val MAX_ITEMS = 1000
 
         fun from(b: ScriptBackup): ScriptDto {
             val s = b.script
@@ -397,30 +620,48 @@ data class ScriptDto(
             )
         }
 
-        /** Throws [org.json.JSONException] without a script or its source. */
-        fun fromJson(o: JSONObject): ScriptDto {
-            val s = o.getJSONObject("script")
-            val requires = s.optJSONArray("requires") ?: JSONArray()
-            val resources = s.optJSONObject("resources") ?: JSONObject()
-            val hosts = s.optJSONArray("approvedHosts") ?: JSONArray()
-            val values = o.optJSONObject("values") ?: JSONObject()
-            return ScriptDto(
-                source = s.getString("source"),
-                requires = List(requires.length()) { requires.getString(it) },
-                resources = resources.keys().asSequence().associateWith { ScriptResourceDto.fromJson(resources.getJSONObject(it)) },
-                sourceUrl = s.optString("sourceUrl"),
-                enabled = s.optBoolean("enabled", true),
-                approvedHosts = List(hosts.length()) { hosts.getString(it) },
-                installedAt = s.optLong("installedAt"),
-                updatedAt = s.optLong("updatedAt"),
-                builtin = s.optBoolean("builtin"),
-                values = values.keys().asSequence().associateWith { key -> JSONArray().put(values.get(key)).toString().removeSurrounding("[", "]") },
+        fun read(r: StrictObject): ScriptDto {
+            val values = r.obj("values")?.entries()
+                ?.mapValues { (_, value) -> JSONArray().put(value).toString().removeSurrounding("[", "]") }.orEmpty()
+            val s = r.obj("script")
+                ?: return ScriptDto("", emptyList(), emptyMap(), "", false, emptyList(), 0, 0, false, values)
+            val format = s.string("format")
+            if (s.has("format") && format != SCRIPT_FORMAT) s.problems.add(s.at("format"), BackupProblemKind.UNKNOWN_VALUE, format)
+            val version = s.long("version")
+            if (s.has("version") && version != SCRIPT_VERSION) s.problems.add(s.at("version"), BackupProblemKind.UNKNOWN_VALUE, version.toString())
+            val source = s.string("source")
+            if (s.has("source") && runCatching { UserScriptMeta.parse(source) }.isFailure) {
+                s.problems.add(s.at("source"), BackupProblemKind.NOT_A_USER_SCRIPT)
+            }
+            val dto = ScriptDto(
+                source = source,
+                requires = s.array("requires", MAX_ITEMS)?.strings().orEmpty(),
+                resources = s.obj("resources")?.let(::readResources).orEmpty(),
+                sourceUrl = s.string("sourceUrl"),
+                enabled = s.bool("enabled"),
+                approvedHosts = s.array("approvedHosts", MAX_ITEMS)?.strings().orEmpty(),
+                installedAt = s.long("installedAt"),
+                updatedAt = s.long("updatedAt"),
+                builtin = s.bool("builtin"),
+                values = values,
             )
+            s.finish()
+            return dto
         }
+
+        private fun readResources(r: StrictObject): Map<String, ScriptResourceDto> = r.entries().mapNotNull { (name, value) ->
+            if (value is JSONObject) {
+                val res = StrictObject(value, r.at(name), r.problems)
+                name to ScriptResourceDto.read(res).also { res.finish() }
+            } else {
+                r.problems.add(r.at(name), BackupProblemKind.WRONG_TYPE, StrictObject.TYPE_OBJECT)
+                null
+            }
+        }.toMap()
     }
 }
 
-/** One entry of `history`. */
+/** One entry of `history`; the URL must be a web page and ids unique. */
 data class VisitDto(val id: Long, val url: String, val title: String, val time: Long) {
     fun toJson(): JSONObject = JSONObject().put("id", id).put("url", url).put("title", title).put("time", time)
 
@@ -429,7 +670,13 @@ data class VisitDto(val id: Long, val url: String, val title: String, val time: 
     companion object {
         fun from(v: Visit) = VisitDto(v.id, v.url, v.title, v.time)
 
-        /** Throws [org.json.JSONException] without an id, URL or time. */
-        fun fromJson(o: JSONObject) = VisitDto(o.getLong("id"), o.getString("url"), o.optString("title"), o.getLong("time"))
+        fun exportable(v: Visit): Boolean = Check.isWebUrl(v.url)
+
+        fun read(r: StrictObject) = VisitDto(
+            id = r.long("id"),
+            url = r.string("url").also { Check.webUrl(r, "url", it) },
+            title = r.string("title"),
+            time = r.long("time"),
+        )
     }
 }

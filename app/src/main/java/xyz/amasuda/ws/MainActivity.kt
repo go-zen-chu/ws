@@ -2847,8 +2847,9 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     if (isDestroyed) return@runOnUiThread
                     val backup = result.getOrNull()
+                    val error = result.exceptionOrNull()
                     when {
-                        result.exceptionOrNull() is IllegalArgumentException -> toast(getString(R.string.settings_not_valid))
+                        error is BackupRejectedException -> backupRejectedDialog(error.problems)
                         result.isFailure -> toast(getString(R.string.settings_file_failed))
                         backup == null -> toast(getString(R.string.backup_too_large, Backup.MAX_BYTES shr 20))
                         backup.sections.isEmpty() -> toast(getString(R.string.backup_empty))
@@ -2861,13 +2862,30 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Says why a file cannot be imported: a newer format on its own, otherwise the first problems found. */
+    private fun backupRejectedDialog(problems: List<BackupProblem>) {
+        val wholeFile = setOf(BackupProblemKind.NEWER_VERSION, BackupProblemKind.NOT_JSON, BackupProblemKind.NOT_BACKUP, BackupProblemKind.UNSUPPORTED_VERSION)
+        val lines = problems.take(BACKUP_PROBLEMS_SHOWN).map {
+            if (it.kind in wholeFile) getString(it.kind.messageRes, it.detail) else getString(it.kind.messageRes, it.path, it.detail)
+        }
+        val more = problems.size - lines.size
+        val message = if (problems.singleOrNull()?.kind in wholeFile) {
+            lines.single()
+        } else {
+            val rest = if (more > 0) resources.getQuantityString(R.plurals.backup_more_problems, more, more) else null
+            (listOf(getString(R.string.backup_rejected_nothing_imported)) + lines.map { "• $it" } + listOfNotNull(rest)).joinToString("\n")
+        }
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.backup_rejected_title))
+            .setMessage(message)
+            .setPositiveButton(getString(R.string.close), null)
+            .show()
+    }
+
     /** Shows what the file holds; each section can be ticked and, where it makes sense, merged or replaced. */
     private fun importBackupDialog(backup: Backup) {
         val info = listOfNotNull(
             backup.exportedAt?.let { getString(R.string.backup_info, formatTime(it), backup.appVersion ?: "-") },
-            getString(R.string.backup_newer).takeIf { backup.newerVersion },
-            backup.unreadable.takeIf { it.isNotEmpty() }
-                ?.let { s -> getString(R.string.backup_unreadable, s.joinToString { getString(it.labelRes) }) },
         )
         val views = mutableListOf<View>()
         val choices = backup.sections.associateWith { section ->
@@ -3692,6 +3710,7 @@ class MainActivity : Activity() {
         const val IO_THREADS = 4
         val EARLY_RUN_AT = setOf(RunAt.DOCUMENT_START, RunAt.DOCUMENT_END)
         const val MAX_CLOSED_TABS = 25
+        const val BACKUP_PROBLEMS_SHOWN = 10
         const val LINK_CLICK_WINDOW_MS = 1500L
         const val STRIPE_COLOR = 0x0DFFFFFF
         const val MODE_INDICATOR_BG = 0xE6181818.toInt()

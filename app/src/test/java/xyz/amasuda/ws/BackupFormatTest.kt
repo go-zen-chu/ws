@@ -4,15 +4,37 @@ import android.view.KeyEvent
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.security.MessageDigest
 
-/** Golden files in `testdata/backup`: what each file version imports as, and what today's export writes. */
+/**
+ * Regression guards for the backup file format, with the files in `testdata/backup`:
+ * - `v<N>.json` is the golden file of format version N. Today's export must equal the current version's, and each
+ *   is frozen by its hash in [FROZEN_FIXTURES], so changing what export writes forces a version bump.
+ * - each file in `invalid/` must be refused with exactly the listed problems.
+ */
 class BackupFormatTest {
-    private fun fixture(name: String): String =
-        requireNotNull(javaClass.getResource("/testdata/backup/$name")) { "missing fixture $name" }.readText()
+    private companion object {
+        /**
+         * SHA-256 of each version's golden file. Never edit an entry: when export changes, bump [Backup.VERSION], add
+         * `v<N>.json` and its hash here, and add the migration step from the previous version.
+         */
+        val FROZEN_FIXTURES = mapOf(
+            2 to "6bd5dc9b271a252058eb32ecbf1864b14d0ad3f3fb55d6bd1377128ccaa60a96",
+        )
+
+        const val SCRIPT_SOURCE = "// ==UserScript==\n// @name S\n// ==/UserScript==\n"
+    }
+
+    private fun fixtureOrNull(name: String): String? = javaClass.getResource("/testdata/backup/$name")?.readText()?.replace("\r\n", "\n")
+
+    private fun fixture(name: String): String = requireNotNull(fixtureOrNull(name)) { "missing fixture $name" }
+
+    private fun sha256(text: String): String =
+        MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
     /** [json] with object keys sorted at every level, so two files compare by content rather than key order. */
     private fun canonical(json: Any?): String = when (json) {
@@ -22,10 +44,9 @@ class BackupFormatTest {
         else -> json.toString()
     }
 
-    private fun keymapOf(vararg bindings: Pair<ShortcutAction, List<KeyBinding>>) = Keymap(bindings.toMap())
-
-    private fun assertSameKeymap(expected: Keymap, actual: Keymap?) {
-        ShortcutAction.entries.forEach { assertEquals(it.name, expected.bindingsFor(it), actual?.bindingsFor(it)) }
+    private fun problemsOf(name: String): Set<Pair<String, BackupProblemKind>> {
+        val e = assertThrows(name, BackupRejectedException::class.java) { Backup.decode(fixture("invalid/$name")) }
+        return e.problems.map { it.path to it.kind }.toSet()
     }
 
     private fun script(source: String, enabled: Boolean = true, builtin: Boolean = false, sourceUrl: String = "",
@@ -33,20 +54,19 @@ class BackupFormatTest {
                        hosts: Set<String> = emptySet(), installedAt: Long = 0, updatedAt: Long = 0) =
         UserScript(source, requires, resources, sourceUrl, enabled, hosts, installedAt, updatedAt, builtin)
 
-    /** The models that `v2-export.json` holds. */
-    private fun v2Export() = Backup(
+    /** The models that `v2.json` holds. */
+    private fun v2() = Backup(
         exportedAt = 1765600000000,
         appVersion = "0.1.151",
         settings = AppSettings(
             desktopMode = false, fullscreen = true, sidebarVisible = true, sidebarVisibleCompact = false, sidebarWidthDp = 300,
             historyRetention = HistoryRetention.FOREVER, termuxPlacement = TermuxPlacement.BOTTOM,
         ),
-        keymap = keymapOf(
-            ShortcutAction.SHOW_SHORTCUTS to listOf(KeyBinding.ctrl(KeyEvent.KEYCODE_K)),
-            ShortcutAction.CLOSE_TAB to emptyList(),
-            ShortcutAction.OPEN_TERMUX to listOf(
-                KeyBinding(KeyEvent.KEYCODE_T, KeyBinding.ALT or KeyBinding.META),
-                KeyBinding(KeyEvent.KEYCODE_F1),
+        keymap = Keymap(
+            mapOf(
+                ShortcutAction.SHOW_SHORTCUTS to listOf(KeyBinding.ctrl(KeyEvent.KEYCODE_K)),
+                ShortcutAction.CLOSE_TAB to emptyList(),
+                ShortcutAction.OPEN_TERMUX to listOf(KeyBinding(KeyEvent.KEYCODE_T, KeyBinding.ALT or KeyBinding.META), KeyBinding(KeyEvent.KEYCODE_F1)),
             ),
         ),
         stars = listOf(
@@ -108,87 +128,196 @@ class BackupFormatTest {
     )
 
     @Test
-    fun ifTodaysExportIsWrittenItShouldMatchTheCommittedVersion2File() {
-        // A failure here means the file format changed: update the fixture on purpose and decide on a version bump.
-        assertEquals(canonical(JSONObject(fixture("v2-export.json"))), canonical(JSONObject(v2Export().encode())))
+    fun ifTodaysExportIsWrittenItShouldEqualTheCurrentVersionsGoldenFile() {
+        // A failure means export changed: bump Backup.VERSION and add a new golden file (see FROZEN_FIXTURES).
+        assertEquals(canonical(JSONObject(fixture("v${Backup.VERSION}.json"))), canonical(JSONObject(v2().encode())))
     }
 
     @Test
-    fun ifTheVersion2FileIsImportedItShouldGiveEverySectionUnchanged() {
-        val expected = v2Export()
-        val actual = Backup.decode(fixture("v2-export.json"))
+    fun ifTheCurrentGoldenFileIsImportedItShouldGiveEverySectionUnchanged() {
+        val expected = v2()
+        val actual = Backup.decode(fixture("v2.json"))
         assertEquals(expected.exportedAt, actual.exportedAt)
         assertEquals(expected.appVersion, actual.appVersion)
         assertEquals(expected.settings, actual.settings)
-        assertSameKeymap(expected.keymap!!, actual.keymap)
+        ShortcutAction.entries.forEach { assertEquals(it.name, expected.keymap!!.bindingsFor(it), actual.keymap!!.bindingsFor(it)) }
         assertEquals(expected.stars, actual.stars)
         assertEquals(expected.sessions, actual.sessions)
         assertEquals(expected.userScripts, actual.userScripts)
         assertEquals(expected.history, actual.history)
         assertEquals(BackupSection.entries, actual.sections)
-        assertTrue(actual.unreadable.isEmpty())
-        assertFalse(actual.newerVersion)
     }
 
     @Test
-    fun ifTheVersion1FileIsImportedItShouldGiveItsUsableShortcutsAndWebStars() {
-        val actual = Backup.decode(fixture("v1.json"))
-        assertEquals(listOf(BackupSection.SHORTCUTS, BackupSection.STARS), actual.sections)
-        assertSameKeymap(
-            keymapOf(ShortcutAction.SHOW_SHORTCUTS to listOf(KeyBinding.ctrl(KeyEvent.KEYCODE_K)), ShortcutAction.CLOSE_TAB to emptyList()),
-            actual.keymap,
-        )
-        assertEquals(listOf(Star("a", "A", "https://a.example", external = true), Star("c", "C", "http://c.example")), actual.stars)
-        assertNull(actual.exportedAt)
-    }
-
-    @Test
-    fun ifTheEdgeCaseFileIsImportedItShouldKeepOnlyWhatIsValid() {
-        val actual = Backup.decode(fixture("v2-edge-cases.json"))
-        assertTrue(actual.unreadable.isEmpty())
-        assertNull(actual.exportedAt)
-        assertEquals(AppSettings(fullscreen = false, termuxPlacement = TermuxPlacement.RIGHT), actual.settings)
-        assertSameKeymap(keymapOf(ShortcutAction.SHOW_SHORTCUTS to listOf(KeyBinding.ctrl(KeyEvent.KEYCODE_K))), actual.keymap)
-        assertEquals(listOf(Star("a", "A", "https://a.example")), actual.stars)
-
-        val sessions = actual.sessions!!
-        assertEquals(Session(null, listOf(TabState("https://a.example", "", TextZoom.LEVELS.last())), 0, 1), sessions.current)
+    fun ifAGoldenFileWasEditedOrAVersionHasNoneTheFrozenHashesShouldFail() {
         assertEquals(
-            listOf(Session("Dup", listOf(TabState("https://new.example", "New")), 0, 3, TabDisplay.DEFAULT, listOf(TabGroup("g", "G")))),
-            sessions.named,
+            "every readable version needs a frozen golden file",
+            (BackupMigrations.OLDEST_READABLE..Backup.VERSION).toSet(), FROZEN_FIXTURES.keys,
         )
-
-        assertEquals(listOf("Plain"), actual.userScripts!!.map { it.script.meta.name })
-        assertEquals("// ==UserScript==\n// @name Plain\n// ==/UserScript==\n", actual.userScripts!!.single().script.source)
-        assertEquals(listOf(Visit(4, "https://c.example", "", 20), Visit(1, "https://a.example", "A", 10)), actual.history)
+        FROZEN_FIXTURES.forEach { (version, hash) ->
+            val text = fixture("v$version.json")
+            assertEquals("v$version.json was edited; add a new version instead", hash, sha256(text))
+            assertEquals(version, JSONObject(text).getInt("version"))
+        }
+        assertEquals("no golden file for a version this app cannot read", null, fixtureOrNull("v${Backup.VERSION + 1}.json"))
     }
 
     @Test
-    fun ifAVersion1FileIsMigratedItShouldBecomeVersion2WithTheSameSections() {
-        val v1 = JSONObject(fixture("v1.json"))
-        val migrated = BackupMigrations.migrate(v1, 1)
-        assertEquals(2, migrated.getInt("version"))
-        assertEquals(canonical(v1.getJSONObject("keymap")), canonical(migrated.getJSONObject("keymap")))
-        assertEquals(canonical(v1.getJSONArray("stars")), canonical(migrated.getJSONArray("stars")))
-        assertEquals(1, v1.getInt("version"))
-    }
-
-    @Test
-    fun ifAnyReadableOlderVersionIsMigratedItShouldReachTheCurrentVersion() {
-        // Bumping Backup.VERSION without adding its migration step fails here.
-        for (version in BackupMigrations.readable) {
-            val migrated = BackupMigrations.migrate(JSONObject().put("format", Backup.FORMAT).put("version", version), version)
-            assertEquals(Backup.VERSION, migrated.getInt("version"))
+    fun ifTheVersionWasBumpedEveryOlderVersionShouldHaveAMigrationAndStillImport() {
+        for (version in BackupMigrations.OLDEST_READABLE until Backup.VERSION) {
+            assertTrue("no migration from v$version", BackupMigrations.hasStep(version))
+            assertNotNull(Backup.decode(fixture("v$version.json")))
         }
     }
 
     @Test
-    fun ifANewerFileHasUnknownFieldsAndSectionsTheKnownOnesShouldStillImport() {
-        val newer = JSONObject(fixture("v2-export.json")).put("version", Backup.VERSION + 1).put("bookmarks", JSONArray().put("x"))
-        newer.getJSONArray("stars").getJSONObject(0).put("icon", "future")
-        val actual = Backup.decode(newer.toString())
-        assertTrue(actual.newerVersion)
-        assertEquals(BackupSection.entries, actual.sections)
-        assertEquals(v2Export().stars, actual.stars)
+    fun ifTheFileIsFromANewerVersionItShouldBeRefusedAsAWhole() {
+        val e = assertThrows(BackupRejectedException::class.java) { Backup.decode(fixture("invalid/newer-version.json")) }
+        assertEquals(listOf(BackupProblem("version", BackupProblemKind.NEWER_VERSION, "3")), e.problems)
+    }
+
+    @Test
+    fun ifTheGoldenFileComesFromTheNextVersionItShouldBeRefused() {
+        val next = JSONObject(fixture("v2.json")).put("version", Backup.VERSION + 1)
+        val e = assertThrows(BackupRejectedException::class.java) { Backup.decode(next.toString()) }
+        assertEquals(BackupProblemKind.NEWER_VERSION, e.problems.single().kind)
+    }
+
+    @Test
+    fun ifTheFileIsNotABackupOrTooOldItShouldBeRefused() {
+        assertEquals(setOf("" to BackupProblemKind.NOT_JSON), problemsOf("not-json.json"))
+        assertEquals(setOf("format" to BackupProblemKind.NOT_BACKUP), problemsOf("not-backup.json"))
+        assertEquals(setOf("version" to BackupProblemKind.UNSUPPORTED_VERSION), problemsOf("older-version.json"))
+    }
+
+    @Test
+    fun ifFieldsHaveWrongTypesEachShouldBeReported() {
+        assertEquals(
+            setOf(
+                "settings.fullscreen" to BackupProblemKind.WRONG_TYPE,
+                "stars[0].external" to BackupProblemKind.WRONG_TYPE,
+                "history[0].time" to BackupProblemKind.WRONG_TYPE,
+                "sessions" to BackupProblemKind.WRONG_TYPE,
+            ),
+            problemsOf("wrong-types.json"),
+        )
+    }
+
+    @Test
+    fun ifRequiredFieldsAreMissingEachShouldBeReported() {
+        assertEquals(
+            setOf(
+                "exportedAt" to BackupProblemKind.MISSING,
+                "stars[0].url" to BackupProblemKind.MISSING,
+                "sessions.named[0].name" to BackupProblemKind.MISSING,
+                "history[0].id" to BackupProblemKind.MISSING,
+            ),
+            problemsOf("missing-fields.json"),
+        )
+    }
+
+    @Test
+    fun ifEnumValuesAreUnknownEachShouldBeReported() {
+        assertEquals(
+            setOf(
+                "settings.historyRetention" to BackupProblemKind.UNKNOWN_VALUE,
+                "keymap.FUTURE_ACTION" to BackupProblemKind.UNKNOWN_VALUE,
+                "sessions.current.tabDisplay" to BackupProblemKind.UNKNOWN_VALUE,
+                "sessions.current.groups[0].color" to BackupProblemKind.UNKNOWN_VALUE,
+            ),
+            problemsOf("unknown-enum.json"),
+        )
+    }
+
+    @Test
+    fun ifFieldsOrSectionsAreUnknownEachShouldBeReported() {
+        assertEquals(
+            setOf(
+                "passwords" to BackupProblemKind.UNKNOWN_FIELD,
+                "stars[0].icon" to BackupProblemKind.UNKNOWN_FIELD,
+                "sessions.pinned" to BackupProblemKind.UNKNOWN_FIELD,
+                "sessions.current.tabs[0].favicon" to BackupProblemKind.UNKNOWN_FIELD,
+                "userScripts[0].script.extra" to BackupProblemKind.UNKNOWN_FIELD,
+            ),
+            problemsOf("unknown-field.json"),
+        )
+    }
+
+    @Test
+    fun ifNumbersAreOutOfRangeEachShouldBeReported() {
+        assertEquals(
+            setOf(
+                "settings.sidebarWidth" to BackupProblemKind.OUT_OF_RANGE,
+                "sessions.current.tabs[0].textZoom" to BackupProblemKind.OUT_OF_RANGE,
+                "sessions.current.active" to BackupProblemKind.OUT_OF_RANGE,
+            ),
+            problemsOf("out-of-range.json"),
+        )
+    }
+
+    @Test
+    fun ifAddressesAreNotWebPagesEachShouldBeReported() {
+        assertEquals(
+            setOf(
+                "stars[0].url" to BackupProblemKind.NOT_WEB_URL,
+                "sessions.current.tabs[0].url" to BackupProblemKind.NOT_WEB_URL,
+                "history[0].url" to BackupProblemKind.NOT_WEB_URL,
+            ),
+            problemsOf("not-web-url.json"),
+        )
+    }
+
+    @Test
+    fun ifItemsAreDuplicatedEachRepeatShouldBeReported() {
+        assertEquals(
+            setOf(
+                "stars[1]" to BackupProblemKind.DUPLICATE,
+                "sessions.named[1]" to BackupProblemKind.DUPLICATE,
+                "userScripts[1]" to BackupProblemKind.DUPLICATE,
+                "history[1]" to BackupProblemKind.DUPLICATE,
+            ),
+            problemsOf("duplicates.json"),
+        )
+    }
+
+    @Test
+    fun ifKeysCannotBeShortcutsEachShouldBeReported() {
+        assertEquals(
+            setOf(
+                "keymap.SHOW_SHORTCUTS[0]" to BackupProblemKind.INVALID_KEY,
+                "keymap.SHOW_SHORTCUTS[1]" to BackupProblemKind.INVALID_KEY,
+                "keymap.SHOW_SHORTCUTS[2]" to BackupProblemKind.INVALID_KEY,
+                "keymap.SHOW_SHORTCUTS[3]" to BackupProblemKind.WRONG_TYPE,
+            ),
+            problemsOf("bad-keys.json"),
+        )
+    }
+
+    @Test
+    fun ifAScriptHasNoMetadataBlockItShouldBeReported() {
+        assertEquals(setOf("userScripts[0].script.source" to BackupProblemKind.NOT_A_USER_SCRIPT), problemsOf("not-a-script.json"))
+    }
+
+    @Test
+    fun ifAListIsOverItsLimitItShouldBeReported() {
+        assertEquals(setOf("stars" to BackupProblemKind.TOO_MANY), problemsOf("oversized.json"))
+    }
+
+    @Test
+    fun ifOneSectionIsInvalidNothingShouldBeImported() {
+        val file = JSONObject(fixture("v2.json"))
+        file.getJSONArray("history").getJSONObject(0).put("time", "late")
+        assertThrows(BackupRejectedException::class.java) { Backup.decode(file.toString()) }
+    }
+
+    @Test
+    fun ifAMinimalFileIsGivenItShouldImportWithNoSections() {
+        val minimal = JSONObject().put("format", Backup.FORMAT).put("version", Backup.VERSION).put("exportedAt", 1).put("appVersion", "t")
+        assertEquals(emptyList<BackupSection>(), Backup.decode(minimal.toString()).sections)
+        val withScript = JSONObject(minimal.toString()).put(
+            "userScripts",
+            JSONArray().put(ScriptDto.from(ScriptBackup(script(SCRIPT_SOURCE))).toJson()),
+        )
+        assertEquals(listOf(BackupSection.USER_SCRIPTS), Backup.decode(withScript.toString()).sections)
     }
 }

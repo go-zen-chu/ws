@@ -1,0 +1,25 @@
+{
+  "format": "ws-settings",
+  "version": 2,
+  "exportedAt": 1,
+  "appVersion": "test",
+  "settings": {
+    "sidebarWidth": 5000
+  },
+  "sessions": {
+    "current": {
+      "name": null,
+      "active": 7,
+      "savedAt": 1,
+      "tabDisplay": "TITLE",
+      "tabs": [
+        {
+          "url": "https://a.example",
+          "title": "A",
+          "textZoom": 999
+        }
+      ]
+    },
+    "named": []
+  }
+}

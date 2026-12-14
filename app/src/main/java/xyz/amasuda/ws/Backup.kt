@@ -5,7 +5,6 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
-import java.net.URI
 
 /** How an imported section meets what is already on the device. */
 enum class ImportMode(val labelRes: Int) {
@@ -71,8 +70,7 @@ data class ScriptBackup(val script: UserScript, val values: Map<String, String> 
 /**
  * A backup file: everything worth moving to another device or keeping, one optional section per [BackupSection].
  * Not in it: secrets and caches (cookies, site data, page snapshots, favicons). A section is null when the file
- * does not have it; [unreadable] lists sections that were there but broken, and [newerVersion] says the file was
- * written by a newer ws, whose extra sections are skipped.
+ * does not have it.
  */
 class Backup(
     val exportedAt: Long? = null,
@@ -83,8 +81,6 @@ class Backup(
     val sessions: SessionsBackup? = null,
     val userScripts: List<ScriptBackup>? = null,
     val history: List<Visit>? = null,
-    val unreadable: Set<BackupSection> = emptySet(),
-    val newerVersion: Boolean = false,
 ) {
     /** The sections the file has, in import order. */
     val sections: List<BackupSection> get() = BackupSection.entries.filter { count(it) != null }
@@ -111,31 +107,48 @@ class Backup(
         history = history.takeIf { BackupSection.HISTORY in keep },
     )
 
+    /**
+     * Writes the file. What [decode] would refuse is left out (pages that are not web pages, keys the app could not
+     * assign, duplicates, items over the limits), so every export imports.
+     */
     fun encode(): String = JSONObject()
-        .put("format", FORMAT)
-        .put("version", VERSION)
-        .putOpt("exportedAt", exportedAt)
-        .putOpt("appVersion", appVersion)
+        .put(KEY_FORMAT, FORMAT)
+        .put(KEY_VERSION, VERSION)
+        .put(KEY_EXPORTED_AT, exportedAt ?: 0L)
+        .put(KEY_APP_VERSION, appVersion.orEmpty())
         .putOpt(BackupSection.SETTINGS.key, settings?.let { SettingsDto.from(it).toJson() })
         .putOpt(BackupSection.SHORTCUTS.key, keymap?.let { KeymapDto.from(it).toJson() })
-        .putOpt(BackupSection.STARS.key, stars?.let { list -> JSONArray(list.map { StarDto.from(it).toJson() }) })
+        .putOpt(BackupSection.STARS.key, stars?.let { list ->
+            JSONArray(list.filter(StarDto::exportable).distinctBy { it.id }.take(MAX_STARS).map { StarDto.from(it).toJson() })
+        })
         .putOpt(BackupSection.SESSIONS.key, sessions?.let { SessionsDto.from(it).toJson() })
-        .putOpt(BackupSection.USER_SCRIPTS.key, userScripts?.let { list -> JSONArray(list.map { ScriptDto.from(it).toJson() }) })
-        .putOpt(BackupSection.HISTORY.key, history?.let { list -> JSONArray(list.map { VisitDto.from(it).toJson() }) })
+        .putOpt(BackupSection.USER_SCRIPTS.key, userScripts?.let { list ->
+            JSONArray(list.distinctBy { it.id }.take(MAX_SCRIPTS).map { ScriptDto.from(it).toJson() })
+        })
+        .putOpt(BackupSection.HISTORY.key, history?.let { list ->
+            JSONArray(list.filter(VisitDto::exportable).distinctBy { it.id }.take(BrowsingHistory.MAX_VISITS).map { VisitDto.from(it).toJson() })
+        })
         .toString()
 
     companion object {
-        /** Kept from version 1, which held only shortcuts and stars, so those files still import. */
         const val FORMAT = "ws-settings"
+
+        /**
+         * The file format this app writes and the newest it reads. Any change to what export writes bumps it (see
+         * "Backup file versions and validation" in docs/PROJECT.md); files with a higher version are refused.
+         */
         const val VERSION = 2
         const val MIME_TYPE = "application/json"
 
         /** The largest file read; a full history plus large user scripts stays well below it. */
         const val MAX_BYTES = 32 shl 20
         const val MAX_STARS = 1000
-        const val MAX_SESSIONS = 500
-        const val MAX_TABS = 1000
         const val MAX_SCRIPTS = 200
+
+        private const val KEY_FORMAT = "format"
+        private const val KEY_VERSION = "version"
+        private const val KEY_EXPORTED_AT = "exportedAt"
+        private const val KEY_APP_VERSION = "appVersion"
 
         /** Reads [input] to the end, or returns null as soon as it turns out longer than [limit] bytes. */
         fun readAtMost(input: InputStream, limit: Int): ByteArray? {
@@ -152,94 +165,64 @@ class Backup(
         private const val BUFFER_BYTES = 64 shl 10
 
         /**
-         * Reads a backup file. Throws [IllegalArgumentException] when it is not one at all; a broken section is
-         * listed in [Backup.unreadable] and the rest still imports. Items that could not come from the app (keys
-         * without a modifier, stars and pages that are not web pages) are dropped, and lists are capped.
+         * Reads and checks a whole backup file. Throws [BackupRejectedException] listing every problem when anything
+         * is wrong: not a backup, a newer or unsupported version, a missing, mistyped or unknown field, an unknown
+         * value, a list over its limit, a page that is not a web page, a duplicate or a key that cannot be a shortcut.
+         * Nothing is dropped or fixed silently, so a file either imports completely or not at all.
          */
         fun decode(json: String): Backup {
             val file = try {
                 JSONObject(json)
             } catch (e: JSONException) {
-                throw IllegalArgumentException("not a JSON object: ${e.message}", e)
+                throw rejected("", BackupProblemKind.NOT_JSON)
             }
-            require(file.optString("format") == FORMAT) { "not a $FORMAT file" }
-            val version = file.opt("version") as? Int
-            require(version != null && version >= BackupMigrations.readable.first) { "unsupported version ${file.opt("version")}" }
-            // A newer file is read as the current version: unknown sections and fields are skipped, known ones checked as usual.
-            val o = if (version < VERSION) BackupMigrations.migrate(file, version) else file
-            val unreadable = mutableSetOf<BackupSection>()
+            if (file.opt(KEY_FORMAT) != FORMAT) throw rejected(KEY_FORMAT, BackupProblemKind.NOT_BACKUP)
+            val version = file.opt(KEY_VERSION) as? Int ?: throw rejected(KEY_VERSION, BackupProblemKind.UNSUPPORTED_VERSION, "${file.opt(KEY_VERSION)}")
+            if (version > VERSION) throw rejected(KEY_VERSION, BackupProblemKind.NEWER_VERSION, version.toString())
+            if (version < BackupMigrations.OLDEST_READABLE) throw rejected(KEY_VERSION, BackupProblemKind.UNSUPPORTED_VERSION, version.toString())
 
-            fun <T> section(section: BackupSection, read: (Any) -> T): T? {
-                val raw = o.opt(section.key)?.takeIf { it != JSONObject.NULL } ?: return null
-                return try {
-                    read(raw)
-                } catch (e: JSONException) {
-                    unreadable += section
-                    null
-                } catch (e: IllegalArgumentException) {
-                    unreadable += section
-                    null
-                } catch (e: ClassCastException) {
-                    unreadable += section
-                    null
-                }
-            }
-
+            val problems = BackupProblems()
+            val r = StrictObject(BackupMigrations.migrate(file, version), "", problems)
+            r.string(KEY_FORMAT)
+            r.int(KEY_VERSION)
+            val exportedAt = r.long(KEY_EXPORTED_AT)
+            val appVersion = r.string(KEY_APP_VERSION)
+            val settings = section(r, BackupSection.SETTINGS, SettingsDto::read)
+            val keymap = section(r, BackupSection.SHORTCUTS, KeymapDto::read)
+            val stars = list(r, BackupSection.STARS, MAX_STARS, StarDto::read) { it.id }
+            val sessions = section(r, BackupSection.SESSIONS, SessionsDto::read)
+            val userScripts = list(r, BackupSection.USER_SCRIPTS, MAX_SCRIPTS, ScriptDto::read) { it.id }
+            val history = list(r, BackupSection.HISTORY, BrowsingHistory.MAX_VISITS, VisitDto::read) { it.id }
+            r.finish()
+            if (problems.all.isNotEmpty()) throw BackupRejectedException(problems.all)
+            // Only a file without problems is turned into models.
             return Backup(
-                exportedAt = (o.opt("exportedAt") as? Number)?.toLong(),
-                appVersion = o.opt("appVersion") as? String,
-                settings = section(BackupSection.SETTINGS) { SettingsDto.fromJson(it as JSONObject).toModel() },
-                keymap = section(BackupSection.SHORTCUTS) { usableKeysOnly(KeymapDto.fromJson(it as JSONObject).toModel()) },
-                stars = section(BackupSection.STARS) { raw ->
-                    objects(raw as JSONArray).map { StarDto.fromJson(it).toModel() }.filter { isWebPage(it.url) }.distinctBy { it.id }.take(MAX_STARS)
-                },
-                sessions = section(BackupSection.SESSIONS) { decodeSessions(it as JSONObject) },
-                userScripts = section(BackupSection.USER_SCRIPTS) { decodeScripts(it as JSONArray) },
-                history = section(BackupSection.HISTORY) { raw ->
-                    (raw as JSONArray).let { arr -> List(arr.length()) { runCatching { VisitDto.fromJson(arr.getJSONObject(it)).toModel() }.getOrNull() } }
-                        .filterNotNull()
-                        .filter { BrowsingHistory.isRecordable(it.url) }
-                        .sortedByDescending { it.time }
-                        .take(BrowsingHistory.MAX_VISITS)
-                },
-                unreadable = unreadable,
-                newerVersion = version > VERSION,
+                exportedAt = exportedAt,
+                appVersion = appVersion,
+                settings = settings?.toModel(),
+                keymap = keymap?.toModel(),
+                stars = stars?.map { it.toModel() },
+                sessions = sessions?.toModel(),
+                userScripts = userScripts?.map { it.toModel() },
+                history = history?.map { it.toModel() }?.sortedByDescending { it.time },
             )
         }
 
-        private fun decodeSessions(o: JSONObject): SessionsBackup {
-            val dto = SessionsDto.fromJson(o)
-            val sessions = dto.named.mapNotNull { it?.let(::session) }
-                .filter { !it.name.isNullOrBlank() }
-                .distinctBy { it.name }
-                .take(MAX_SESSIONS)
-            return SessionsBackup(dto.current?.let(::session), sessions)
+        private fun rejected(path: String, kind: BackupProblemKind, detail: String = "") =
+            BackupRejectedException(listOf(BackupProblem(path, kind, detail)))
+
+        /** An object section, read and then checked for unknown fields; null when the file does not have it. */
+        private fun <T> section(r: StrictObject, section: BackupSection, read: (StrictObject) -> T): T? {
+            if (!r.has(section.key)) return null
+            val o = r.obj(section.key) ?: return null
+            return read(o).also { o.finish() }
         }
 
-        /** A stored session with only the tabs ws can open (web pages and the home screen), its active tab kept in range. */
-        private fun session(dto: SessionDto): Session {
-            val s = dto.toModel()
-            val tabs = s.tabs.filter { it.url.isBlank() || isWebPage(it.url) }.take(MAX_TABS)
-            return s.copy(tabs = tabs, activeIndex = s.activeIndex.coerceIn(0, (tabs.size - 1).coerceAtLeast(0)))
+        /** A list section with unique [key]s; null when the file does not have it. */
+        private fun <T> list(r: StrictObject, section: BackupSection, max: Int, read: (StrictObject) -> T, key: (T) -> Any?): List<T>? {
+            if (!r.has(section.key)) return null
+            return r.array(section.key, max)?.uniqueObjects(read, key).orEmpty()
         }
-
-        private fun decodeScripts(arr: JSONArray): List<ScriptBackup> =
-            List(arr.length()) { i -> runCatching { ScriptDto.fromJson(arr.getJSONObject(i)).toModel() }.getOrNull() }
-                .filterNotNull()
-                .distinctBy { it.id }
-                .take(MAX_SCRIPTS)
-
-        /** The entries of [arr]; throws [JSONException] when one is not an object. */
-        private fun objects(arr: JSONArray): List<JSONObject> = List(arr.length()) { arr.getJSONObject(it) }
-
-        private fun usableKeysOnly(keymap: Keymap): Keymap =
-            ShortcutAction.entries.fold(Keymap.DEFAULT) { result, action ->
-                val keys = keymap.bindingsFor(action).filter { it.isUsableShortcut() }
-                if (keys == action.defaults) result else keys.fold(result.clear(action)) { acc, key -> acc.assign(action, key) }
-            }
-
-        private fun isWebPage(url: String): Boolean =
-            runCatching { URI(url).scheme }.getOrNull()?.lowercase() in setOf("http", "https")
     }
 }
 
