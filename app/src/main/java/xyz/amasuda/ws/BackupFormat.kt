@@ -241,6 +241,8 @@ private object FileNames {
         ShortcutAction.LAST_TAB -> "LAST_TAB"
         ShortcutAction.SEARCH_TABS -> "SEARCH_TABS"
         ShortcutAction.SHOW_HISTORY -> "SHOW_HISTORY"
+        ShortcutAction.SHOW_SETTINGS -> "SHOW_SETTINGS"
+        ShortcutAction.SHOW_USER_SCRIPTS -> "SHOW_USER_SCRIPTS"
         ShortcutAction.TOGGLE_PIN -> "TOGGLE_PIN"
         ShortcutAction.FOCUS_ADDRESS -> "FOCUS_ADDRESS"
         ShortcutAction.RELOAD -> "RELOAD"
@@ -295,6 +297,19 @@ private object FileNames {
     val placements = TermuxPlacement.entries.associateBy(::of)
     val displays = TabDisplay.entries.associateBy(::of)
     val colors = GroupColor.entries.associateBy(::of)
+}
+
+/**
+ * Every enum value the file can hold, by kind, as the file spells it. A new value is a format change: an older app
+ * would refuse it as unknown, so adding one bumps [Backup.VERSION] (checked by a frozen fixture in the tests).
+ */
+object BackupVocabulary {
+    fun toJson(): JSONObject = JSONObject()
+        .put("shortcutActions", JSONArray(FileNames.actions.keys.sorted()))
+        .put("historyRetentions", JSONArray(FileNames.retentions.keys.sorted()))
+        .put("termuxPlacements", JSONArray(FileNames.placements.keys.sorted()))
+        .put("tabDisplays", JSONArray(FileNames.displays.keys.sorted()))
+        .put("groupColors", JSONArray(FileNames.colors.keys.sorted()))
 }
 
 /** `settings`: each field is absent when not set. */

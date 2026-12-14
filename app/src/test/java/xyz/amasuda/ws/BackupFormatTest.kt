@@ -14,6 +14,8 @@ import java.security.MessageDigest
  * Regression guards for the backup file format, with the files in `testdata/backup`:
  * - `v<N>.json` is the golden file of format version N. Today's export must equal the current version's, and each
  *   is frozen by its hash in [FROZEN_FIXTURES], so changing what export writes forces a version bump.
+ * - `v<N>-vocabulary.json` lists every enum value version N may hold, frozen the same way, so adding one (a new
+ *   shortcut action, color …) also forces a version bump.
  * - each file in `invalid/` must be refused with exactly the listed problems.
  */
 class BackupFormatTest {
@@ -24,6 +26,11 @@ class BackupFormatTest {
          */
         val FROZEN_FIXTURES = mapOf(
             2 to "6bd5dc9b271a252058eb32ecbf1864b14d0ad3f3fb55d6bd1377128ccaa60a96",
+        )
+
+        /** SHA-256 of each version's `v<N>-vocabulary.json`: every enum value the file may hold. Same rules as above. */
+        val FROZEN_VOCABULARIES = mapOf(
+            2 to "70c8788f69898fa73ef0e146af24ff576d4cfbf0f996a232a2289d1e8860e2e9",
         )
 
         const val SCRIPT_SOURCE = "// ==UserScript==\n// @name S\n// ==/UserScript==\n"
@@ -160,6 +167,20 @@ class BackupFormatTest {
             assertEquals(version, JSONObject(text).getInt("version"))
         }
         assertEquals("no golden file for a version this app cannot read", null, fixtureOrNull("v${Backup.VERSION + 1}.json"))
+    }
+
+    @Test
+    fun ifAnEnumValueIsAddedOrRenamedTheVocabularyShouldForceAVersionBump() {
+        // A new shortcut action, color, etc. is refused by older apps, so it needs a new version like any format change.
+        assertEquals((BackupMigrations.OLDEST_READABLE..Backup.VERSION).toSet(), FROZEN_VOCABULARIES.keys)
+        FROZEN_VOCABULARIES.forEach { (version, hash) ->
+            assertEquals("v$version-vocabulary.json was edited; add a new version instead", hash, sha256(fixture("v$version-vocabulary.json")))
+        }
+        assertEquals(
+            "enum values changed: bump Backup.VERSION and add v<N>-vocabulary.json",
+            canonical(JSONObject(fixture("v${Backup.VERSION}-vocabulary.json"))),
+            canonical(BackupVocabulary.toJson()),
+        )
     }
 
     @Test

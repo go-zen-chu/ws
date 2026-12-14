@@ -34,7 +34,7 @@
     <string name="text_size_toast">Text size %1$d%%</string>
     <string name="none">None</string>
     <string name="shortcuts_title">Keyboard shortcuts</string>
-    <string name="reset_all">Reset all</string>
+    <string name="reset_all">Reset all shortcuts</string>
     <string name="reset_all_confirm">Reset all shortcuts to their defaults?</string>
     <string name="add_key">Add a key…</string>
     <string name="remove_keys">Remove keys</string>
@@ -74,7 +74,6 @@
     <string name="reset_text_size">Reset to %1$d%%</string>
     <string name="desktop_mode">Desktop site</string>
     <string name="copied">Copied</string>
-    <string name="copy">Copy</string>
     <string name="about">About ws</string>
     <string name="about_text">Version %1$s (%2$d)\nApp ID %3$s\nWebView %4$s\nAndroid %5$s</string>
     <string name="home">Home</string>
@@ -207,7 +206,6 @@
     <string name="user_script_source">From: %1$s</string>
     <string name="user_scripts_empty">No user scripts yet. Open a link to a .user.js file (e.g. on Greasy Fork) to install one.</string>
     <string name="user_script_off">off</string>
-    <string name="user_script_here">running on this page</string>
     <string name="user_script_builtin">built in</string>
     <string name="reset_user_script">Reset to default</string>
     <string name="reset_user_script_confirm">Put the copy of %1$s that comes with ws back in place?</string>
@@ -232,7 +230,6 @@
     <string name="history">History</string>
     <string name="show_history">Show history</string>
     <string name="keep_history">Keep history for</string>
-    <string name="keep_history_menu">Keep history: %1$s</string>
     <string name="history_forever">Forever</string>
     <string name="clear_history">Clear history…</string>
     <string name="clear_last_hour">Last hour</string>
@@ -248,8 +245,8 @@
         <item quantity="one">%d day</item>
         <item quantity="other">%d days</item>
     </plurals>
-    <string name="omnibox_go">Go to this address</string>
-    <string name="omnibox_search">Search the web</string>
+    <string name="omnibox_go">Go to %1$s</string>
+    <string name="omnibox_search">Search the web for %1$s</string>
     <string name="switch_to_tab">Switch to tab</string>
     <string name="open_tab_description">Open tab: %1$s</string>
     <string name="history_visit_description">History: %1$s, visited %2$s, %3$s</string>
@@ -257,4 +254,23 @@
         <item quantity="one">…and %d more problem</item>
         <item quantity="other">…and %d more problems</item>
     </plurals>
+    <string name="settings">Settings</string>
+    <string name="settings_display">Display</string>
+    <string name="page_heading">%1$s page</string>
+    <string name="desktop_mode_note">Pages switch to the desktop or mobile site when they next load.</string>
+    <string name="settings_backup">Backup</string>
+    <string name="export_note">History, sessions, shortcuts, stars, user scripts and settings, in one file (e.g. on Google Drive)</string>
+    <string name="copy_version">Copy version info</string>
+    <string name="search_history_hint">Search history</string>
+    <string name="unknown_page">No such page: %1$s</string>
+    <string name="script_commands">Script commands</string>
+    <string name="installed_user_scripts">Installed</string>
+    <string name="run_user_script">Run %1$s</string>
+    <plurals name="user_script_values">
+        <item quantity="one">%d stored value</item>
+        <item quantity="other">%d stored values</item>
+    </plurals>
+    <string name="stored_values">Stored values (%1$d)</string>
+    <string name="delete_all">Delete all</string>
+    <string name="delete_all_values_confirm">Delete everything %1$s has stored, such as the sites it is turned off on?</string>
 </resources>
