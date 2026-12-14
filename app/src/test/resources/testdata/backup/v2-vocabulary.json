@@ -1,0 +1,65 @@
+{
+  "shortcutActions": [
+    "BACK",
+    "CLOSE_TAB",
+    "FOCUS_ADDRESS",
+    "FORWARD",
+    "LAST_TAB",
+    "LINK_HINTS",
+    "LINK_HINTS_NEW_TAB",
+    "NEW_TAB",
+    "NEXT_TAB",
+    "OPEN_TERMUX",
+    "PREV_TAB",
+    "RELOAD",
+    "REOPEN_TAB",
+    "SAVE_SESSION",
+    "SEARCH_TABS",
+    "SHOW_HISTORY",
+    "SHOW_SETTINGS",
+    "SHOW_SHORTCUTS",
+    "SHOW_STARS",
+    "SHOW_USER_SCRIPTS",
+    "TAB_1",
+    "TAB_2",
+    "TAB_3",
+    "TAB_4",
+    "TAB_5",
+    "TAB_6",
+    "TAB_7",
+    "TAB_8",
+    "TOGGLE_FULLSCREEN",
+    "TOGGLE_PIN",
+    "TOGGLE_SIDEBAR",
+    "ZOOM_IN",
+    "ZOOM_OUT",
+    "ZOOM_RESET"
+  ],
+  "historyRetentions": [
+    "FOREVER",
+    "MONTH",
+    "THREE_MONTHS",
+    "TWO_MONTHS",
+    "WEEK"
+  ],
+  "termuxPlacements": [
+    "BOTTOM",
+    "RIGHT"
+  ],
+  "tabDisplays": [
+    "ICON",
+    "ICON_AND_TITLE",
+    "TITLE"
+  ],
+  "groupColors": [
+    "blue",
+    "cyan",
+    "green",
+    "grey",
+    "orange",
+    "pink",
+    "purple",
+    "red",
+    "yellow"
+  ]
+}
