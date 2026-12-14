@@ -52,6 +52,8 @@ private object FileNames {
         ShortcutAction.LAST_TAB -> "LAST_TAB"
         ShortcutAction.SEARCH_TABS -> "SEARCH_TABS"
         ShortcutAction.SHOW_HISTORY -> "SHOW_HISTORY"
+        ShortcutAction.SHOW_SETTINGS -> "SHOW_SETTINGS"
+        ShortcutAction.SHOW_USER_SCRIPTS -> "SHOW_USER_SCRIPTS"
         ShortcutAction.TOGGLE_PIN -> "TOGGLE_PIN"
         ShortcutAction.FOCUS_ADDRESS -> "FOCUS_ADDRESS"
         ShortcutAction.RELOAD -> "RELOAD"
