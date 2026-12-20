@@ -47,6 +47,10 @@ data class Star(
         fun ownerOf(pageUrl: String, stars: List<Star>): Star? =
             stars.filter { it.covers(pageUrl) }.maxByOrNull { it.url.trimEnd('/').length }
 
+        /** Whether [pageUrl] is itself a star's page (a trailing slash aside), not just a page under one. */
+        fun isStarred(pageUrl: String, stars: List<Star>): Boolean =
+            stars.any { it.url.trimEnd('/') == pageUrl.trimEnd('/') }
+
         /**
          * Turns the sites saved before stars existed into stars: drops the old Claude / Gemini
          * defaults and puts the new defaults the user does not have yet at the top.

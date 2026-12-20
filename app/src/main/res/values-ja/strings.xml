@@ -204,7 +204,6 @@
     <string name="user_script_approved">許可した接続先: %1$s</string>
     <string name="user_script_source">入手元: %1$s</string>
     <string name="user_scripts_empty">ユーザースクリプトはまだありません。.user.js ファイルへのリンク（Greasy Fork など）を開くとインストールできます。</string>
-    <string name="user_script_off">オフ</string>
     <string name="user_script_builtin">組み込み</string>
     <string name="reset_user_script">既定に戻す</string>
     <string name="reset_user_script_confirm">%1$s を ws に付属の版に戻しますか？</string>

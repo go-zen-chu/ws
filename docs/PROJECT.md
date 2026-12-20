@@ -94,7 +94,7 @@ wide (DeX)                                    compact (phone)
 - Every web page (http / https) a tab shows is recorded with its URL, title and time; Home, `about:`, `data:` and other non-web pages are not. SPA navigations (`pushState`) count, since they arrive through `doUpdateVisitedHistory`. The title is filled in when the page reports it
 - A reload of a tab's last page updates that visit (and moves it to the top) instead of adding one, and a page replaced by another page of the same tab within 1.5 s (a redirect) is replaced by it (`BrowsingHistory.record`). The newest 10,000 visits are kept at most
 - **Kept for 60 days** by default; Settings → "Keep history for" picks 7 / 30 / 60 / 90 days or forever. Older visits are deleted on every start, before each write and right after a shorter period is picked
-- **History page** (`wsapp://history`: menu ⋮ → History, or Ctrl+H): the visits by day (Today / Yesterday / date), newest first, each with its time and URL, and a search box (every word must appear in the title or URL). Up to 200 rows are drawn; search to reach the rest. Tap a row to open it in this tab (like Chrome's history); long-press (right-click) for Open / Open in new tab / Copy link / Delete
+- **History page** (`wsapp://history`: menu ⋮ → History, or Ctrl+H): the visits by day (Today / Yesterday / date), newest first, each with its site's favicon (or first letter), its time and URL, and a search box (every word must appear in the title or URL). Up to 200 rows are drawn; search to reach the rest. Tap a row to open it in this tab (like Chrome's history); long-press (right-click) for Open / Open in new tab / Copy link / Delete
 - **Clear history…** (on the History page and in Settings): the last hour, the last 24 hours or all time (asks first)
 - Ctrl+H is VS Code's Replace on github.dev; ws takes it like Chrome does, and it can be reassigned
 - The address bar suggests history pages while typing (see Tabs)
@@ -145,7 +145,7 @@ wide (DeX)                                    compact (phone)
 - To avoid stealing typing from pages, only combinations with Ctrl / Alt / Meta, or F1–F12, are allowed
 - Defaults follow Chrome. Keys that clash with github.dev (VS Code), such as Ctrl+/ and F1, are not used by default
 - Tooltips and the menu show the keys currently assigned
-- Settings → "Keyboard shortcuts" is a two-column table (operation / keys); picking a row adds, removes or resets its keys, and "Reset all shortcuts" is under it. The "Keyboard shortcuts" action opens Settings scrolled to it
+- Settings → "Keyboard shortcuts" is a two-column table (operation / keys, each key drawn as a keycap, e.g. [Ctrl] [Shift] [T], and read out as "Ctrl+Shift+T"); picking a row adds, removes or resets its keys, and "Reset all shortcuts" is under it. The "Keyboard shortcuts" action opens Settings scrolled to it
 
 | Operation | Default |
 | --- | --- |
@@ -253,7 +253,7 @@ The backup feature is new, so no older formats are kept: version 2 is the first 
 
 - ws runs **user scripts** (Greasemonkey / Tampermonkey `.user.js` files) natively, without an extension
 - **Install**: open a link to a `*.user.js` file (e.g. Greasy Fork's install button, or type its URL in the address bar), or the User scripts page → "Install from URL…" / "Install from file…". ws downloads the script with its `@require` and `@resource` files and shows its name, version, pages it runs on, permissions and `@connect` hosts before installing. Installing a script with the same `@name` and `@namespace` again updates it, keeping its on / off state, allowed hosts and stored values
-- **Manage** (the User scripts page, `wsapp://userscripts`): each script shows its version, whether it is built in or off, how many values it stored and where it runs, with an on / off switch. Pick one to turn it on / off, see its details, see its stored values (pick one to delete it, or delete all; e.g. the sites the Vim keys are off on), check for an update (from `@downloadURL`, else where it was installed from) or delete it (with its values). "Find scripts on Greasy Fork" opens greasyfork.org
+- **Manage** (the User scripts page, `wsapp://userscripts`): each script shows a code icon, its version, how many values it stored and where it runs, a "built in" badge for the scripts that come with ws, and an on / off switch that also shows whether it runs (no "off" text). Pick one to turn it on / off, see its details, see its stored values (pick one to delete it, or delete all; e.g. the sites the Vim keys are off on), check for an update (from `@downloadURL`, else where it was installed from) or delete it (with its values). "Find scripts on Greasy Fork" opens greasyfork.org
 - **Built-in scripts** (`assets/userscripts`, now only the Vim keys): installed and turned on at the first start, also for people updating from a version without them. Each start brings them up to the app's copy when it changed, keeping on / off and stored values (a script turned off stays off). They cannot be deleted or checked for updates; "Reset to default" puts the app's copy back. Installing a script with the same `@name` and `@namespace` over a built-in one makes it the user's: the app leaves it alone until it is reset
 - `GM_openInTab` in the background shows the "Opened in a background tab" toast
 - **Where it runs**: `@match` (Chrome match patterns), `@include` / `@exclude` (globs or `/regex/`) and `@exclude-match`, on http(s) pages only. Without `@match` or `@include` it runs everywhere, like Greasemonkey. Top frame only (no iframes). It runs once per document, like Tampermonkey: SPA navigations (`pushState`) do not run it again
@@ -268,7 +268,7 @@ The backup feature is new, so no older formats are kept: version 2 is the first 
 ### Stars
 
 - The pages used often are **stars** (a `Star` is a name, a URL and "open in external browser")
-- **★ at the top right** lists the stars (↗ marks external ones) and has "Star this page" and "Edit stars" (edit, move, delete, add). Home lists them too; long-press or right-click one there to edit it
+- **★ at the top right** is filled while the shown page is one of the stars (outlined otherwise, `Star.isStarred`), and lists the stars (↗ marks external ones) and has "Star this page" and "Edit stars" (edit, move, delete, add). Home lists them too, with their favicons; long-press or right-click one there to edit it
 - Defaults: GitHub notifications, GitHub pull requests, GitHub, github.dev, Codespaces
 - "Open in external browser" stars open in a window next to ws on DeX (for sites that need Google sign-in, which a WebView blocks)
 - If a tab for the star is open, ws switches to it instead of creating one. A tab belongs to the most specific star covering its URL (`Star.ownerOf`), so github.com/pulls/… belongs to Pull requests, not GitHub
@@ -307,7 +307,11 @@ The backup feature is new, so no older formats are kept: version 2 is the first 
 ### Look
 
 - A VS Code-like dark theme (`Palette`)
-- Icons are characters for now (☰ ← → ⟳ ★ ⛶ >_ ⋮) at 20sp; search tabs is a vector drawable (`ic_search`) since no font has a clear search glyph
+- **Show, don't tell**: things are marked by icons where an icon is clearer than words, and text stays where an icon would be ambiguous
+  - Toolbar buttons are 24dp Material vector icons (`ic_menu`, `ic_back`, `ic_forward`, `ic_refresh`, `ic_star` / `ic_star_border`, `ic_fullscreen` / `ic_fullscreen_exit`, `ic_terminal`, `ic_more`) instead of the characters ☰ ← → ⟳ ★ ⛶ >_ ⋮, so they render the same in every font. Each still has a tooltip (hover or long-press) and a screen reader label with its shortcut. ⛶ shows whether full screen is on (exit icon while it is), ★ whether the page is starred
+  - Every item of the menu ⋮ has an icon before its label (`PopupMenu.setForceShowIcon`); labels stay, since several actions have no well-known icon
+  - Action rows on the app pages (Show / Clear history, Manage user scripts, Reset all shortcuts, Export / Import data, Copy version info, the install rows) and Home's session rows have a 20dp icon (`kindIcon`); the Settings switches have one before their label. History rows and Home's stars show the site's favicon (`siteIcon`, the same as tab rows)
+  - Kept as text: section headings, the mode pill's key help, toasts, dialog messages, the Home tips, history retention and Termux placement choices, group names. These explain something an icon cannot, or are read once
 - The menu ⋮ leaves out tab operations the tab list already has (new tab, search, pin / unpin, groups, tab display); their shortcuts still work. Only "Reopen closed tab" stays, as it has no button. Settings, history and user scripts are managed on their own pages (see [App pages](#app-pages)), so the menu stays one short list
 
 ### Accessibility
@@ -510,7 +514,6 @@ scripts/install.sh release      # install the latest GitHub Release as ws
 - [ ] Open image links (avatars etc.) in a new tab from the long-press menu (only text links today)
 - [ ] Suggest stars in the address bar too
 - [ ] Switching tabs on compact (swipe or a tab overview)
-- [ ] Replace the character icons with vector icons
 - [ ] Find in page (Ctrl+F clashes with github.dev; needs thought)
 - [ ] Mouse back / forward buttons
 
@@ -558,6 +561,7 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 
 ### Done
 
+- [x] Show, don't tell: vector icons on the toolbar (with full screen and starred states), icons in the menu ⋮ and on page action rows, favicons on history and Home star rows, keycaps in the shortcut table, a "built in" badge and no "off" text on user script rows (replaces "Replace the character icons with vector icons")
 - [x] Settings, History and User scripts as pages in a tab (`wsapp://settings`, `wsapp://history`, `wsapp://userscripts`), with the menu ⋮ cut down to one short list; Ctrl+, opens Settings
 - [x] Choose where Termux opens on DeX: right (as before) or the bottom half of ws's window (menu ⋮ → Open Termux at)
 - [x] Address bar suggestions: what was typed, open tabs and history pages, each kind with its own icon and spoken label; the tab search lists open tabs only again
@@ -679,3 +683,4 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-12-14 | Backups are validated strictly and imported all or nothing; files from a newer version are refused as a whole; any change to export bumps the single `version` (no `minReaderVersion`); version 1 support is dropped; golden files are frozen by hash and invalid files must be refused (replaces skipping unknown sections and dropping bad items) | The owner wants no regressions and no partial or silent imports. The feature is new, so there is nothing old to stay compatible with. Unknown fields are errors, so an additive change cannot be read safely by an older app anyway, which makes one version number the simplest airtight rule. Freezing golden files by hash turns any format change into a deliberate version bump |
 | 2026-12-14 | Settings, History and User scripts become native pages opened in a tab at `wsapp://settings` / `wsapp://history` / `wsapp://userscripts` (one constant, `InternalPage.PREFIX`), reused like Chrome's; the menu ⋮ keeps only page actions, sessions, a few toggles and links to the pages. Settings gets Ctrl+, | The owner found the nested menus too complex. A page has room for every setting, the shortcut table and backup at once. Native views without a WebView keep the pages out of reach of JavaScript, and refusing `wsapp://` before any WebView loads it keeps web pages from opening them. `ws://` was rejected because it reads as WebSocket. Ctrl+, is the usual settings key, though it is VS Code's on github.dev (like Ctrl+H) |
 | 2026-12-14 | Address bar suggestions show their kind only with a 20dp leading icon (search / arrow, browser tab, clock) and drop the visible "Switch to tab", "Search the web" and visit-time labels; open tabs show the tab icon instead of their favicon. The kind stays in the spoken label | The owner found the explanatory text hard to read; one icon per kind in a fixed slot is scanned faster, and a favicon could not tell an open tab from a history page anyway. Screen readers do not see the icons, so they keep the words |
+| 2026-12-20 | Show, don't tell: Material vector icons replace the toolbar characters (and show full screen and starred states), menu items and page action rows get an icon before their label, history and star rows show favicons, shortcuts are drawn as keycaps, and user script rows lose the "off" text the switch already shows. Labels stay next to icons in menus and rows; section headings, the mode pill help, toasts, dialogs and tips stay text | The owner asked for clearer, more compact UI that shows instead of explains, but not everywhere. Icons alone work only where they are well known (toolbar, with tooltips and screen reader labels); for rarer actions an unlabeled icon would be a guess, so the icon only speeds up scanning. Vector drawables look the same in every device font, unlike the characters |

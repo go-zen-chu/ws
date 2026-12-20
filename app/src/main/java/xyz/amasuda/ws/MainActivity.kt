@@ -165,7 +165,8 @@ class MainActivity : Activity() {
     private lateinit var dropLabel: TextView
     private lateinit var tabHeader: LinearLayout
     private lateinit var tabHeaderLabel: View
-    private lateinit var starButton: View
+    private lateinit var starButton: ImageView
+    private lateinit var fullscreenButton: ImageView
     private lateinit var address: EditText
 
     /** The address bar's suggestions, shown under it while typing; [selectedSuggestion] is what Enter picks. */
@@ -432,9 +433,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             addView(tabHeaderLabel, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             addView(
-                iconButton("", getString(R.string.search_tabs), ShortcutAction.SEARCH_TABS) { searchTabsDialog() }.apply {
-                    setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_search, 0, 0, 0)
-                },
+                iconButton(R.drawable.ic_search, getString(R.string.search_tabs), ShortcutAction.SEARCH_TABS) { searchTabsDialog() },
             )
         }
         tabList = LinearLayout(this).apply {
@@ -520,24 +519,24 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(Palette.BG)
             setPadding(dp(4), dp(2), dp(4), dp(2))
-            addView(iconButton("☰", getString(R.string.sidebar), ShortcutAction.TOGGLE_SIDEBAR) { toggleSidebar() })
+            addView(iconButton(R.drawable.ic_menu, getString(R.string.sidebar), ShortcutAction.TOGGLE_SIDEBAR) { toggleSidebar() })
             addView(
-                iconButton("←", getString(R.string.back), ShortcutAction.BACK) { goBack() }
+                iconButton(R.drawable.ic_back, getString(R.string.back), ShortcutAction.BACK) { goBack() }
                     .also { onHold(it) { anchor -> historyMenu(anchor, back = true) }; wideOnly += it },
             )
             addView(
-                iconButton("→", getString(R.string.forward), ShortcutAction.FORWARD) { goForward() }
+                iconButton(R.drawable.ic_forward, getString(R.string.forward), ShortcutAction.FORWARD) { goForward() }
                     .also { onHold(it) { anchor -> historyMenu(anchor, back = false) }; wideOnly += it },
             )
-            addView(iconButton("⟳", getString(R.string.reload), ShortcutAction.RELOAD) { reload() })
+            addView(iconButton(R.drawable.ic_refresh, getString(R.string.reload), ShortcutAction.RELOAD) { reload() })
             addView(address, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            addView(iconButton("★", getString(R.string.stars_menu), ShortcutAction.SHOW_STARS) { showStarMenu(it) }.also { starButton = it })
+            addView(iconButton(R.drawable.ic_star_border, getString(R.string.stars_menu), ShortcutAction.SHOW_STARS) { showStarMenu(it) }.also { starButton = it })
             addView(
-                iconButton("⛶", getString(R.string.fullscreen), ShortcutAction.TOGGLE_FULLSCREEN) { setFullscreen(!fullscreen) }
-                    .also { wideOnly += it },
+                iconButton(R.drawable.ic_fullscreen, getString(R.string.fullscreen), ShortcutAction.TOGGLE_FULLSCREEN) { setFullscreen(!fullscreen) }
+                    .also { fullscreenButton = it; wideOnly += it },
             )
-            addView(iconButton(">_", "Termux", ShortcutAction.OPEN_TERMUX) { openTermux() })
-            addView(iconButton("⋮", getString(R.string.menu)) { showMenu(it) })
+            addView(iconButton(R.drawable.ic_terminal, "Termux", ShortcutAction.OPEN_TERMUX) { openTermux() })
+            addView(iconButton(R.drawable.ic_more, getString(R.string.menu)) { showMenu(it) })
         }
 
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -705,20 +704,17 @@ class MainActivity : Activity() {
         return root
     }
 
+    /** A 48dp button showing a vector [icon]; its label (with the shortcut) is the tooltip and what screen readers say. */
     private fun iconButton(
-        glyph: String,
+        icon: Int,
         hint: String,
         action: ShortcutAction? = null,
         onClick: (View) -> Unit,
-    ) = TextView(this).apply {
-        text = glyph
-        textSize = 20f
-        typeface = Typeface.MONOSPACE
-        setTextColor(Palette.TEXT)
-        gravity = Gravity.CENTER
-        minWidth = dp(TOUCH_TARGET_DP)
-        minHeight = dp(TOUCH_TARGET_DP)
-        setPadding(dp(8), 0, dp(8), 0)
+    ) = ImageView(this).apply {
+        setImageResource(icon)
+        scaleType = ImageView.ScaleType.CENTER
+        minimumWidth = dp(TOUCH_TARGET_DP)
+        minimumHeight = dp(TOUCH_TARGET_DP)
         val update = {
             val text = withShortcut(hint, action)
             contentDescription = text
@@ -1121,7 +1117,12 @@ class MainActivity : Activity() {
     /** The tab's favicon, or a letter badge until the page has sent one. */
     private fun tabIcon(tab: BrowserTab): View {
         tab.page?.let { return rowIcon(it.iconRes) }
-        val icon = faviconStore.load(tab.url)
+        return siteIcon(tab.url, tab.title)
+    }
+
+    /** A page's favicon, or its site's first letter (⌂ for no page) until the site has sent one. */
+    private fun siteIcon(url: String, title: String): View {
+        val icon = faviconStore.load(url)
         if (icon != null) {
             return ImageView(this).apply {
                 setImageBitmap(icon)
@@ -1130,7 +1131,7 @@ class MainActivity : Activity() {
         }
         // The letter may grow with the font scale, so the badge only has a minimum size.
         return TextView(this).apply {
-            text = if (tab.url.isBlank()) "⌂" else Favicons.fallbackLetter(tab.url, tab.title)
+            text = if (url.isBlank()) "⌂" else Favicons.fallbackLetter(url, title)
             textSize = 10f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
@@ -1506,7 +1507,7 @@ class MainActivity : Activity() {
         })
         homeList.addView(sectionLabel(getString(R.string.section_stars)))
         starStore.load().forEach { star ->
-            homeList.addView(listRow(star.name, starSubtitle(star), { openStar(star) }, { starActions(star) }))
+            homeList.addView(listRow(star.name, starSubtitle(star), { openStar(star) }, { starActions(star) }, icon = siteIcon(star.url, star.name)))
         }
         val named = sessionStore.listNamed().filter { it.name != sessionName }
         if (named.isNotEmpty()) {
@@ -1516,6 +1517,7 @@ class MainActivity : Activity() {
                     session.name.orEmpty(),
                     "${tabCount(session.tabs.size)} · ${formatTime(session.savedAt)}",
                     { switchSession(session) },
+                    icon = kindIcon(R.drawable.ic_layers),
                 ))
             }
         }
@@ -1528,6 +1530,7 @@ class MainActivity : Activity() {
     }
 
     private fun refreshLists() {
+        updateStarButton()
         if (home.visibility == View.VISIBLE) renderHome()
         refreshPage()
     }
@@ -1653,7 +1656,7 @@ class MainActivity : Activity() {
         val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         var visits: List<Visit>? = null
         list.addView(input)
-        list.addView(listRow(getString(R.string.clear_history), null, { clearHistoryDialog() }, icon = rowIcon(R.drawable.ic_trash)))
+        list.addView(listRow(getString(R.string.clear_history), null, { clearHistoryDialog() }, icon = kindIcon(R.drawable.ic_trash)))
         list.addView(results)
         fun render() {
             results.removeAllViews()
@@ -1671,7 +1674,7 @@ class MainActivity : Activity() {
                             visits = visits?.filter { it.id != visit.id }
                             render()
                         }
-                    }))
+                    }, icon = siteIcon(visit.url, visit.title)))
                 }
             }
             if (found.size > HISTORY_SHOWN) results.addView(pageNote(getString(R.string.history_more, found.size - HISTORY_SHOWN)))
@@ -1722,10 +1725,10 @@ class MainActivity : Activity() {
         layoutParams = LinearLayout.LayoutParams(dp(TAB_ICON_DP), dp(TAB_ICON_DP))
     }
 
-    /** The icon at the start of an address bar suggestion, which shows its kind; larger than a favicon so it reads at a glance. */
-    private fun suggestionIcon(drawable: Int): View = ImageView(this).apply {
+    /** A 20dp icon at the start of a row that shows what it is or does (a suggestion's kind, a page action); larger than a favicon so it reads at a glance. */
+    private fun kindIcon(drawable: Int): View = ImageView(this).apply {
         setImageResource(drawable)
-        layoutParams = LinearLayout.LayoutParams(dp(SUGGESTION_ICON_DP), dp(SUGGESTION_ICON_DP))
+        layoutParams = LinearLayout.LayoutParams(dp(KIND_ICON_DP), dp(KIND_ICON_DP))
     }
 
     // ---- Address bar suggestions ----------------------------------------------------------
@@ -1779,7 +1782,7 @@ class MainActivity : Activity() {
                     null,
                     pick,
                     highlighted = highlighted,
-                    icon = suggestionIcon(if (suggestion.search) R.drawable.ic_search else R.drawable.ic_go),
+                    icon = kindIcon(if (suggestion.search) R.drawable.ic_search else R.drawable.ic_go),
                     description = getString(if (suggestion.search) R.string.omnibox_search else R.string.omnibox_go, typed),
                 )
                 is Suggestion.OpenTab -> {
@@ -1790,7 +1793,7 @@ class MainActivity : Activity() {
                         tab.url,
                         pick,
                         highlighted = highlighted,
-                        icon = suggestionIcon(R.drawable.ic_tab),
+                        icon = kindIcon(R.drawable.ic_tab),
                         description = getString(R.string.open_tab_description, tab.details(home).replace("\n", ", ")),
                     ).also { row -> groups.firstOrNull { it.id == tab.group }?.color?.let { row.background = groupAccent(row.background, it) } }
                 }
@@ -1801,7 +1804,7 @@ class MainActivity : Activity() {
                         suggestion.url,
                         pick,
                         highlighted = highlighted,
-                        icon = suggestionIcon(R.drawable.ic_history),
+                        icon = kindIcon(R.drawable.ic_history),
                         description = getString(R.string.history_visit_description, title, visitTime(suggestion.lastVisit), suggestion.url),
                     )
                 }
@@ -2417,6 +2420,14 @@ class MainActivity : Activity() {
 
     private fun updateAddress() {
         if (!address.hasFocus()) address.setText(activeTab?.url.orEmpty())
+        updateStarButton()
+    }
+
+    /** ★ is filled while the shown page is one of the stars, so it says so without opening the menu. */
+    private fun updateStarButton() {
+        val url = activeTab?.takeIf { !it.isHome && it.page == null }?.url
+        val starred = url != null && Star.isStarred(url, starStore.load())
+        starButton.setImageResource(if (starred) R.drawable.ic_star else R.drawable.ic_star_border)
     }
 
     private fun focusAddress() {
@@ -2602,6 +2613,7 @@ class MainActivity : Activity() {
 
     /** Hides the status and navigation bars; swiping from an edge shows them for a moment. */
     private fun applyFullscreen() {
+        fullscreenButton.setImageResource(if (fullscreen) R.drawable.ic_fullscreen_exit else R.drawable.ic_fullscreen)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val controller = window.insetsController ?: return
             if (fullscreen) {
@@ -2689,17 +2701,60 @@ class MainActivity : Activity() {
     private fun addShortcutTable(list: LinearLayout) {
         list.addView(shortcutRow(getString(R.string.shortcut_column_action), getString(R.string.shortcut_column_keys), header = true))
         ShortcutAction.entries.forEachIndexed { i, action ->
-            val keys = keymap.bindingsFor(action).joinToString("\n") { it.label() }.ifEmpty { getString(R.string.none) }
-            list.addView(shortcutRow(actionLabel(action), keys, striped = i % 2 == 1) { shortcutActions(action) })
+            val bindings = keymap.bindingsFor(action)
+            val keys = bindings.joinToString(", ") { it.label() }.ifEmpty { getString(R.string.none) }
+            list.addView(shortcutRow(actionLabel(action), keys, bindings, striped = i % 2 == 1) { shortcutActions(action) })
         }
         list.addView(listRow(getString(R.string.reset_all), null, {
             confirm(getString(R.string.reset_all_confirm)) { updateKeymap(Keymap.DEFAULT) }
-        }))
+        }, icon = kindIcon(R.drawable.ic_restore)))
     }
 
+    /** One key drawn as a keycap, so a shortcut reads like the keys to press. */
+    private fun keycap(key: String) = TextView(this).apply {
+        text = key
+        textSize = 12f
+        typeface = Typeface.MONOSPACE
+        setTextColor(Palette.TEXT)
+        setPadding(dp(6), dp(1), dp(6), dp(2))
+        background = GradientDrawable().apply {
+            cornerRadius = dp(4).toFloat()
+            setColor(Palette.INPUT)
+            setStroke(dp(1), Palette.MUTED)
+        }
+    }
+
+    /** The keys of [bindings] as rows of keycaps, one row per binding, or "None". */
+    private fun keycaps(bindings: List<KeyBinding>): View {
+        if (bindings.isEmpty()) {
+            return TextView(this).apply {
+                text = getString(R.string.none)
+                textSize = 13f
+                setTextColor(Palette.MUTED)
+            }
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.END
+            bindings.forEachIndexed { i, binding ->
+                addView(LinearLayout(context).apply {
+                    gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                    binding.keys().forEachIndexed { k, key ->
+                        addView(keycap(key), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { if (k > 0) marginStart = dp(3) })
+                    }
+                }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { if (i > 0) topMargin = dp(4) })
+            }
+        }
+    }
+
+    /**
+     * A row of the shortcut table: the operation and its keys, as keycaps when [bindings] is given (the header has
+     * none). Screen readers hear the operation and the keys in words.
+     */
     private fun shortcutRow(
         action: String,
         keys: String,
+        bindings: List<KeyBinding>? = null,
         header: Boolean = false,
         striped: Boolean = false,
         onClick: (() -> Unit)? = null,
@@ -2719,14 +2774,18 @@ class MainActivity : Activity() {
             textSize = if (header) 12f else 14f
             setTextColor(if (header) Palette.MUTED else Palette.TEXT)
         }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        addView(TextView(context).apply {
-            text = keys
-            textSize = if (header) 12f else 13f
-            typeface = if (header) Typeface.DEFAULT else Typeface.MONOSPACE
-            setTextColor(if (header || keys == getString(R.string.none)) Palette.MUTED else Palette.TEXT)
-            gravity = Gravity.END
-            setPadding(dp(12), 0, 0, 0)
-        }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        val keysView = if (bindings == null) {
+            TextView(context).apply {
+                text = keys
+                textSize = 12f
+                setTextColor(Palette.MUTED)
+                gravity = Gravity.END
+            }
+        } else {
+            keycaps(bindings)
+        }
+        addView(keysView, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(12) })
+        if (bindings != null) contentDescription = "$action, $keys"
         if (onClick != null) setOnClickListener { onClick() }
     }
 
@@ -3234,6 +3293,7 @@ class MainActivity : Activity() {
         val commands = bridge.menuCommands
         if (commands.isEmpty()) return
         menu.addSubMenu(getString(R.string.script_commands)).apply {
+            item.setIcon(R.drawable.ic_code)
             commands.forEach { command ->
                 add(getString(R.string.menu_command, command.caption, command.scriptName))
                     .setOnMenuItemClickListener { bridge.runCommand(command); true }
@@ -3241,32 +3301,49 @@ class MainActivity : Activity() {
         }
     }
 
+    /** A small outlined label, e.g. "built in" next to a script. */
+    private fun badge(text: String) = TextView(this).apply {
+        this.text = text
+        textSize = 11f
+        setTextColor(Palette.MUTED)
+        setPadding(dp(6), dp(1), dp(6), dp(2))
+        background = GradientDrawable().apply {
+            cornerRadius = dp(8).toFloat()
+            setStroke(dp(1), Palette.MUTED)
+        }
+    }
+
     /** The User scripts page: installing, then every script with its state, an on / off switch and its actions. */
     private fun renderUserScriptsPage(list: LinearLayout) {
-        list.addView(listRow(getString(R.string.install_script_from_url), null, { installFromUrlDialog() }))
-        list.addView(listRow(getString(R.string.install_script_from_file), null, { pickUserScriptFile() }))
-        list.addView(listRow(getString(R.string.find_user_scripts), GREASY_FORK_URL, { newTab(GREASY_FORK_URL, index = activeIndex + 1) }))
+        list.addView(listRow(getString(R.string.install_script_from_url), null, { installFromUrlDialog() }, icon = kindIcon(R.drawable.ic_link)))
+        list.addView(listRow(getString(R.string.install_script_from_file), null, { pickUserScriptFile() }, icon = kindIcon(R.drawable.ic_file)))
+        list.addView(listRow(getString(R.string.find_user_scripts), GREASY_FORK_URL, { newTab(GREASY_FORK_URL, index = activeIndex + 1) }, icon = kindIcon(R.drawable.ic_public)))
         list.addView(sectionLabel(getString(R.string.installed_user_scripts)))
         val scripts = userScriptStore.list()
         if (scripts.isEmpty()) list.addView(pageNote(getString(R.string.user_scripts_empty)))
         scripts.forEach { list.addView(userScriptRow(it)) }
     }
 
-    /** A script's name, version and state; tapping it opens its actions, and the switch turns it on or off. */
+    /**
+     * A script's name, version, stored values and where it runs; tapping it opens its actions. The switch shows and
+     * changes whether it runs, and a "built in" badge marks the scripts that come with ws.
+     */
     private fun userScriptRow(script: UserScript): View {
         val values = userScriptStore.valueKeys(script.id).size
-        val state = listOfNotNull(
-            getString(R.string.user_script_builtin).takeIf { script.builtin },
-            getString(R.string.user_script_off).takeUnless { script.enabled },
-            resources.getQuantityString(R.plurals.user_script_values, values, values).takeIf { values > 0 },
-        )
         val runsOn = (script.meta.matches + script.meta.includes).ifEmpty { listOf(getString(R.string.user_script_everywhere)) }
-        val subtitle = (state + runsOn.joinToString(", ")).joinToString(" · ")
+        val subtitle = listOfNotNull(
+            resources.getQuantityString(R.plurals.user_script_values, values, values).takeIf { values > 0 },
+            runsOn.joinToString(", "),
+        ).joinToString(" · ")
         val title = "${script.meta.name} ${script.meta.version}".trim()
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(listRow(title, subtitle, { userScriptActions(script) }, { userScriptActions(script) }), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(
+                listRow(title, subtitle, { userScriptActions(script) }, { userScriptActions(script) }, icon = kindIcon(R.drawable.ic_code)),
+                LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f),
+            )
+            if (script.builtin) addView(badge(getString(R.string.user_script_builtin)))
             addView(Switch(context).apply {
                 isChecked = script.enabled
                 contentDescription = getString(R.string.run_user_script, script.meta.name)
@@ -3562,28 +3639,34 @@ class MainActivity : Activity() {
 
     private fun showMenu(anchor: View) {
         val popup = PopupMenu(this, anchor)
+        // An icon in front of each item lets the eye find it before reading the label.
+        popup.setForceShowIcon(true)
         val menu = popup.menu
         val onPage = activeTab?.let { !it.isHome && it.page == null } == true
         // Operations on tabs live in the tab list (+, search, long-press a tab); reopening has no other button.
         menu.add(withShortcut(getString(R.string.action_reopen_tab), ShortcutAction.REOPEN_TAB)).setEnabled(closedTabs.isNotEmpty())
+            .setIcon(R.drawable.ic_undo)
             .setOnMenuItemClickListener { reopenClosedTab(); true }
         // The back / forward buttons, and so their long-press lists, are hidden on compact.
         if (compact) {
             val backPages = menu.addSubMenu(getString(R.string.back_history))
             backPages.item.isEnabled = addHistoryItems(backPages, back = true)
+            backPages.item.setIcon(R.drawable.ic_back)
             val forwardPages = menu.addSubMenu(getString(R.string.forward_history))
             forwardPages.item.isEnabled = addHistoryItems(forwardPages, back = false)
+            forwardPages.item.setIcon(R.drawable.ic_forward)
         }
-        menu.add(getString(R.string.open_in_external_browser)).setEnabled(onPage).setOnMenuItemClickListener {
+        menu.add(getString(R.string.open_in_external_browser)).setEnabled(onPage).setIcon(R.drawable.ic_open_in_new).setOnMenuItemClickListener {
             activeTab?.let { openExternal(it.url) }
             true
         }
-        menu.add(getString(R.string.copy_link)).setEnabled(onPage).setOnMenuItemClickListener {
+        menu.add(getString(R.string.copy_link)).setEnabled(onPage).setIcon(R.drawable.ic_link).setOnMenuItemClickListener {
             activeTab?.let { copyToClipboard(it.url) }
             true
         }
         val zoom = activeTab?.textZoom ?: TextZoom.DEFAULT
         menu.addSubMenu(getString(R.string.text_size_menu, zoom)).apply {
+            item.setIcon(R.drawable.ic_text_size)
             add(withShortcut(getString(R.string.larger), ShortcutAction.ZOOM_IN)).setEnabled(zoom < TextZoom.LEVELS.last())
                 .setOnMenuItemClickListener { setTextZoom { TextZoom.larger(it) }; true }
             add(withShortcut(getString(R.string.smaller), ShortcutAction.ZOOM_OUT)).setEnabled(zoom > TextZoom.LEVELS.first())
@@ -3594,8 +3677,10 @@ class MainActivity : Activity() {
         addSessionMenu(menu)
         addScriptCommandsMenu(menu)
         menu.add(withShortcut(getString(R.string.fullscreen), ShortcutAction.TOGGLE_FULLSCREEN)).setCheckable(true).setChecked(fullscreen)
+            .setIcon(R.drawable.ic_fullscreen)
             .setOnMenuItemClickListener { setFullscreen(!fullscreen); true }
         menu.add(getString(R.string.desktop_mode)).setCheckable(true).setChecked(desktopMode)
+            .setIcon(R.drawable.ic_desktop)
             .setOnMenuItemClickListener { setDesktopMode(!desktopMode); true }
         // Everything else is managed on the app's own pages, like chrome://settings.
         listOf(
@@ -3603,7 +3688,7 @@ class MainActivity : Activity() {
             InternalPage.USER_SCRIPTS to ShortcutAction.SHOW_USER_SCRIPTS,
             InternalPage.SETTINGS to ShortcutAction.SHOW_SETTINGS,
         ).forEach { (page, action) ->
-            menu.add(withShortcut(getString(page.titleRes), action)).setOnMenuItemClickListener { openPage(page); true }
+            menu.add(withShortcut(getString(page.titleRes), action)).setIcon(page.iconRes).setOnMenuItemClickListener { openPage(page); true }
         }
         popup.show()
     }
@@ -3658,8 +3743,8 @@ class MainActivity : Activity() {
     /** Settings: display, Termux, history, user scripts, keyboard shortcuts, backup and the version. */
     private fun renderSettingsPage(list: LinearLayout) {
         list.addView(sectionLabel(getString(R.string.settings_display)))
-        list.addView(switchRow(withShortcut(getString(R.string.fullscreen), ShortcutAction.TOGGLE_FULLSCREEN), fullscreen) { setFullscreen(it) })
-        list.addView(switchRow(getString(R.string.desktop_mode), desktopMode) { setDesktopMode(it) })
+        list.addView(switchRow(withShortcut(getString(R.string.fullscreen), ShortcutAction.TOGGLE_FULLSCREEN), R.drawable.ic_fullscreen, fullscreen) { setFullscreen(it) })
+        list.addView(switchRow(getString(R.string.desktop_mode), R.drawable.ic_desktop, desktopMode) { setDesktopMode(it) })
         list.addView(pageNote(getString(R.string.desktop_mode_note)))
 
         list.addView(sectionLabel(getString(R.string.termux_placement)))
@@ -3670,30 +3755,35 @@ class MainActivity : Activity() {
 
         list.addView(sectionLabel(getString(R.string.keep_history)))
         list.addView(choiceGroup(HistoryRetention.entries, historyRetention(), ::retentionLabel) { setHistoryRetention(it) })
-        list.addView(listRow(withShortcut(getString(R.string.show_history), ShortcutAction.SHOW_HISTORY), null, { openPage(InternalPage.HISTORY) }))
-        list.addView(listRow(getString(R.string.clear_history), null, { clearHistoryDialog() }))
+        list.addView(listRow(withShortcut(getString(R.string.show_history), ShortcutAction.SHOW_HISTORY), null, { openPage(InternalPage.HISTORY) }, icon = kindIcon(R.drawable.ic_history)))
+        list.addView(listRow(getString(R.string.clear_history), null, { clearHistoryDialog() }, icon = kindIcon(R.drawable.ic_trash)))
 
         list.addView(sectionLabel(getString(R.string.user_scripts)))
-        list.addView(listRow(getString(R.string.manage_user_scripts), null, { openPage(InternalPage.USER_SCRIPTS) }))
+        list.addView(listRow(getString(R.string.manage_user_scripts), null, { openPage(InternalPage.USER_SCRIPTS) }, icon = kindIcon(R.drawable.ic_code)))
 
         list.addView(sectionLabel(getString(R.string.shortcuts_title)).also { shortcutsHeading = it })
         addShortcutTable(list)
 
         list.addView(sectionLabel(getString(R.string.settings_backup)))
-        list.addView(listRow(getString(R.string.export_settings), getString(R.string.export_note), { exportBackup() }))
-        list.addView(listRow(getString(R.string.import_settings), null, { importBackup() }))
+        list.addView(listRow(getString(R.string.export_settings), getString(R.string.export_note), { exportBackup() }, icon = kindIcon(R.drawable.ic_upload)))
+        list.addView(listRow(getString(R.string.import_settings), null, { importBackup() }, icon = kindIcon(R.drawable.ic_download)))
 
         list.addView(sectionLabel(getString(R.string.about)))
         val about = aboutText()
         list.addView(pageNote(about))
-        list.addView(listRow(getString(R.string.copy_version), null, { copyToClipboard(about) }))
+        list.addView(listRow(getString(R.string.copy_version), null, { copyToClipboard(about) }, icon = kindIcon(R.drawable.ic_copy)))
     }
 
-    /** A setting that is on or off, as a full-width switch. */
-    private fun switchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit): View = Switch(this).apply {
+    /** A setting that is on or off, as a full-width switch with an [icon] before its label. */
+    private fun switchRow(label: String, icon: Int, checked: Boolean, onChange: (Boolean) -> Unit): View = Switch(this).apply {
         text = label
         textSize = 14f
         setTextColor(Palette.TEXT)
+        getDrawable(icon)?.let { d ->
+            d.setBounds(0, 0, dp(KIND_ICON_DP), dp(KIND_ICON_DP))
+            setCompoundDrawablesRelative(d, null, null, null)
+        }
+        compoundDrawablePadding = dp(10)
         isChecked = checked
         minHeight = dp(TOUCH_TARGET_DP)
         setPadding(dp(10), 0, dp(10), 0)
@@ -3768,6 +3858,7 @@ class MainActivity : Activity() {
     private fun addSessionMenu(menu: Menu) {
         val named = sessionStore.listNamed()
         menu.addSubMenu(getString(R.string.section_sessions)).apply {
+            item.setIcon(R.drawable.ic_layers)
             setGroupDividerEnabled(true)
             if (sessionName == null) {
                 add(GROUP_ITEMS, Menu.NONE, Menu.NONE, getString(R.string.unsaved_session, tabCount(tabs.size)))
@@ -3888,7 +3979,7 @@ class MainActivity : Activity() {
 
         /** The suggestion list is at least this wide, so it stays readable under a narrow address bar on a phone. */
         const val OMNIBOX_MIN_WIDTH_DP = 320
-        const val SUGGESTION_ICON_DP = 20
+        const val KIND_ICON_DP = 20
         const val HOUR_MS = 60L * 60 * 1000
         const val BUILTIN_SCRIPT_DIR = "userscripts"
         const val IO_THREADS = 4

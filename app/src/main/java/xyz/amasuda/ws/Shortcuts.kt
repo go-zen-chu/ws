@@ -8,13 +8,16 @@ import org.json.JSONObject
 /** A key plus the exact set of modifiers that must be held. */
 data class KeyBinding(val keyCode: Int, val modifiers: Int = 0) {
 
-    fun label(): String = buildString {
-        if (modifiers and CTRL != 0) append("Ctrl+")
-        if (modifiers and ALT != 0) append("Alt+")
-        if (modifiers and SHIFT != 0) append("Shift+")
-        if (modifiers and META != 0) append("Meta+")
-        append(keyName(keyCode))
-    }
+    fun label(): String = keys().joinToString("+")
+
+    /** The keys to press, modifiers first, e.g. ["Ctrl", "Shift", "T"]; drawn as separate keycaps. */
+    fun keys(): List<String> = listOfNotNull(
+        "Ctrl".takeIf { modifiers and CTRL != 0 },
+        "Alt".takeIf { modifiers and ALT != 0 },
+        "Shift".takeIf { modifiers and SHIFT != 0 },
+        "Meta".takeIf { modifiers and META != 0 },
+        keyName(keyCode),
+    )
 
     fun encode(): String = "$keyCode:$modifiers"
 

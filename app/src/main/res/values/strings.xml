@@ -205,7 +205,6 @@
     <string name="user_script_approved">Allowed by you: %1$s</string>
     <string name="user_script_source">From: %1$s</string>
     <string name="user_scripts_empty">No user scripts yet. Open a link to a .user.js file (e.g. on Greasy Fork) to install one.</string>
-    <string name="user_script_off">off</string>
     <string name="user_script_builtin">built in</string>
     <string name="reset_user_script">Reset to default</string>
     <string name="reset_user_script_confirm">Put the copy of %1$s that comes with ws back in place?</string>

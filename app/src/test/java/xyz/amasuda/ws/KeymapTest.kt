@@ -60,4 +60,11 @@ class KeymapTest {
         assertTrue(KeyBinding(KeyEvent.KEYCODE_F11).isUsableShortcut())
         assertFalse(KeyBinding(KeyEvent.KEYCODE_A, KeyBinding.SHIFT).isUsableShortcut())
     }
+
+    @Test
+    fun ifABindingHasModifiers_itsKeysShouldListThemFirstForTheKeycaps() {
+        assertEquals(listOf("Ctrl", "Alt", "T"), KeyBinding(KeyEvent.KEYCODE_T, KeyBinding.CTRL or KeyBinding.ALT).keys())
+        assertEquals(listOf("Ctrl", "Shift", "="), KeyBinding(KeyEvent.KEYCODE_EQUALS, KeyBinding.CTRL or KeyBinding.SHIFT).keys())
+        assertEquals(listOf("F5"), KeyBinding(KeyEvent.KEYCODE_F5).keys())
+    }
 }

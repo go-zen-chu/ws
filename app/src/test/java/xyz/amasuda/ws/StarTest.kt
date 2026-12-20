@@ -63,4 +63,12 @@ class StarTest {
         val migrated = Star.migrateFromSites(listOf(ownPulls))
         assertEquals(1, migrated.count { it.url == "https://github.com/pulls" })
     }
+
+    @Test
+    fun ifThePageIsAStarsOwnPage_itShouldBeStarredButNotAPageUnderIt() {
+        val stars = listOf(star("pulls", "https://github.com/pulls/"))
+        assertTrue(Star.isStarred("https://github.com/pulls", stars))
+        assertFalse(Star.isStarred("https://github.com/pulls/123", stars))
+        assertFalse(Star.isStarred("https://github.com", stars))
+    }
 }
