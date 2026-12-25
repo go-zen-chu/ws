@@ -26,11 +26,13 @@ class BackupFormatTest {
          */
         val FROZEN_FIXTURES = mapOf(
             2 to "6bd5dc9b271a252058eb32ecbf1864b14d0ad3f3fb55d6bd1377128ccaa60a96",
+            3 to "83608732a86d8ba153fff264586fecf44227f7e1c6d290ef46f14860529dea36",
         )
 
         /** SHA-256 of each version's `v<N>-vocabulary.json`: every enum value the file may hold. Same rules as above. */
         val FROZEN_VOCABULARIES = mapOf(
             2 to "70c8788f69898fa73ef0e146af24ff576d4cfbf0f996a232a2289d1e8860e2e9",
+            3 to "a2908d3a9bf643cfb41bf7c9189c449205988c377bee17261c9a41fe39524b82",
         )
 
         const val SCRIPT_SOURCE = "// ==UserScript==\n// @name S\n// ==/UserScript==\n"
@@ -61,13 +63,14 @@ class BackupFormatTest {
                        hosts: Set<String> = emptySet(), installedAt: Long = 0, updatedAt: Long = 0) =
         UserScript(source, requires, resources, sourceUrl, enabled, hosts, installedAt, updatedAt, builtin)
 
-    /** The models that `v2.json` holds. */
-    private fun v2() = Backup(
+    /** The models that `v3.json` holds. */
+    private fun v3() = Backup(
         exportedAt = 1765600000000,
         appVersion = "0.1.151",
         settings = AppSettings(
             desktopMode = false, fullscreen = true, sidebarVisible = true, sidebarVisibleCompact = false, sidebarWidthDp = 300,
             historyRetention = HistoryRetention.FOREVER, termuxPlacement = TermuxPlacement.BOTTOM,
+            barPosition = BarPosition.TOP,
         ),
         keymap = Keymap(
             mapOf(
@@ -137,13 +140,13 @@ class BackupFormatTest {
     @Test
     fun ifTodaysExportIsWrittenItShouldEqualTheCurrentVersionsGoldenFile() {
         // A failure means export changed: bump Backup.VERSION and add a new golden file (see FROZEN_FIXTURES).
-        assertEquals(canonical(JSONObject(fixture("v${Backup.VERSION}.json"))), canonical(JSONObject(v2().encode())))
+        assertEquals(canonical(JSONObject(fixture("v${Backup.VERSION}.json"))), canonical(JSONObject(v3().encode())))
     }
 
     @Test
     fun ifTheCurrentGoldenFileIsImportedItShouldGiveEverySectionUnchanged() {
-        val expected = v2()
-        val actual = Backup.decode(fixture("v2.json"))
+        val expected = v3()
+        val actual = Backup.decode(fixture("v${Backup.VERSION}.json"))
         assertEquals(expected.exportedAt, actual.exportedAt)
         assertEquals(expected.appVersion, actual.appVersion)
         assertEquals(expected.settings, actual.settings)
@@ -192,9 +195,15 @@ class BackupFormatTest {
     }
 
     @Test
+    fun ifAVersion2FileIsImportedItShouldKeepItsSettingsAndLeaveTheBarPositionAlone() {
+        val actual = Backup.decode(fixture("v2.json"))
+        assertEquals(v3().settings!!.copy(barPosition = null), actual.settings)
+    }
+
+    @Test
     fun ifTheFileIsFromANewerVersionItShouldBeRefusedAsAWhole() {
         val e = assertThrows(BackupRejectedException::class.java) { Backup.decode(fixture("invalid/newer-version.json")) }
-        assertEquals(listOf(BackupProblem("version", BackupProblemKind.NEWER_VERSION, "3")), e.problems)
+        assertEquals(listOf(BackupProblem("version", BackupProblemKind.NEWER_VERSION, "4")), e.problems)
     }
 
     @Test
@@ -242,6 +251,7 @@ class BackupFormatTest {
         assertEquals(
             setOf(
                 "settings.historyRetention" to BackupProblemKind.UNKNOWN_VALUE,
+                "settings.barPosition" to BackupProblemKind.UNKNOWN_VALUE,
                 "keymap.FUTURE_ACTION" to BackupProblemKind.UNKNOWN_VALUE,
                 "sessions.current.tabDisplay" to BackupProblemKind.UNKNOWN_VALUE,
                 "sessions.current.groups[0].color" to BackupProblemKind.UNKNOWN_VALUE,

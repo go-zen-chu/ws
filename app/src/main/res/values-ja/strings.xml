@@ -90,6 +90,9 @@
     <string name="action_toggle_fullscreen">全画面の切替</string>
     <string name="save_session">セッションを保存</string>
     <string name="open_termux">Termux を開く</string>
+    <string name="bar_position">ブラウザバー</string>
+    <string name="bar_position_top">上</string>
+    <string name="bar_position_bottom">下</string>
     <string name="termux_placement">Termux を開く位置</string>
     <string name="termux_placement_right">右</string>
     <string name="termux_placement_bottom">下半分</string>

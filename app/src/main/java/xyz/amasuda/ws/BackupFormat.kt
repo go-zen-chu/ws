@@ -19,8 +19,11 @@ object BackupMigrations {
 
     /** The step at key n turns a version n file into a version n + 1 file. */
     private val steps: Map<Int, (JSONObject) -> JSONObject> = mapOf(
-        // 2 to ::v2ToV3 goes here when version 3 is introduced.
+        2 to ::v2ToV3,
     )
+
+    /** Version 3 only added the optional `settings.barPosition`, so a version 2 file needs nothing but its new number. */
+    private fun v2ToV3(json: JSONObject): JSONObject = JSONObject(json.toString()).put("version", 3)
 
     /** Whether a step from [version] to the next one exists. */
     fun hasStep(version: Int): Boolean = version in steps
@@ -274,6 +277,11 @@ private object FileNames {
         TermuxPlacement.BOTTOM -> "BOTTOM"
     }
 
+    fun of(position: BarPosition): String = when (position) {
+        BarPosition.TOP -> "TOP"
+        BarPosition.BOTTOM -> "BOTTOM"
+    }
+
     fun of(display: TabDisplay): String = when (display) {
         TabDisplay.ICON_AND_TITLE -> "ICON_AND_TITLE"
         TabDisplay.TITLE -> "TITLE"
@@ -295,6 +303,7 @@ private object FileNames {
     val actions = ShortcutAction.entries.associateBy(::of)
     val retentions = HistoryRetention.entries.associateBy(::of)
     val placements = TermuxPlacement.entries.associateBy(::of)
+    val barPositions = BarPosition.entries.associateBy(::of)
     val displays = TabDisplay.entries.associateBy(::of)
     val colors = GroupColor.entries.associateBy(::of)
 }
@@ -308,6 +317,7 @@ object BackupVocabulary {
         .put("shortcutActions", JSONArray(FileNames.actions.keys.sorted()))
         .put("historyRetentions", JSONArray(FileNames.retentions.keys.sorted()))
         .put("termuxPlacements", JSONArray(FileNames.placements.keys.sorted()))
+        .put("barPositions", JSONArray(FileNames.barPositions.keys.sorted()))
         .put("tabDisplays", JSONArray(FileNames.displays.keys.sorted()))
         .put("groupColors", JSONArray(FileNames.colors.keys.sorted()))
 }
@@ -321,6 +331,7 @@ data class SettingsDto(
     val sidebarWidth: Int?,
     val historyRetention: HistoryRetention?,
     val termuxPlacement: TermuxPlacement?,
+    val barPosition: BarPosition?,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .putOpt("desktopMode", desktopMode)
@@ -330,8 +341,9 @@ data class SettingsDto(
         .putOpt("sidebarWidth", sidebarWidth)
         .putOpt("historyRetention", historyRetention?.let(FileNames::of))
         .putOpt("termuxPlacement", termuxPlacement?.let(FileNames::of))
+        .putOpt("barPosition", barPosition?.let(FileNames::of))
 
-    fun toModel() = AppSettings(desktopMode, fullscreen, sidebarVisible, sidebarVisibleCompact, sidebarWidth, historyRetention, termuxPlacement)
+    fun toModel() = AppSettings(desktopMode, fullscreen, sidebarVisible, sidebarVisibleCompact, sidebarWidth, historyRetention, termuxPlacement, barPosition)
 
     companion object {
         private val WIDTHS = SidebarWidth.MIN_DP.toLong()..SidebarWidth.MAX_DP
@@ -339,7 +351,7 @@ data class SettingsDto(
         /** A width outside the allowed range is left out, so the export always passes [read]. */
         fun from(s: AppSettings) = SettingsDto(
             s.desktopMode, s.fullscreen, s.sidebarVisible, s.sidebarVisibleCompact,
-            s.sidebarWidthDp?.takeIf { it.toLong() in WIDTHS }, s.historyRetention, s.termuxPlacement,
+            s.sidebarWidthDp?.takeIf { it.toLong() in WIDTHS }, s.historyRetention, s.termuxPlacement, s.barPosition,
         )
 
         fun read(r: StrictObject) = SettingsDto(
@@ -350,6 +362,7 @@ data class SettingsDto(
             sidebarWidth = r.optInt("sidebarWidth")?.also { Check.range(r, "sidebarWidth", it.toLong(), WIDTHS) },
             historyRetention = Check.known(r, "historyRetention", r.optString("historyRetention"), FileNames.retentions),
             termuxPlacement = Check.known(r, "termuxPlacement", r.optString("termuxPlacement"), FileNames.placements),
+            barPosition = Check.known(r, "barPosition", r.optString("barPosition"), FileNames.barPositions),
         )
     }
 }

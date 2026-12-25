@@ -175,6 +175,11 @@ class MainActivity : Activity() {
     private var suggestions = listOf<Suggestion>()
     private var selectedSuggestion = 0
     private lateinit var progress: ProgressBar
+
+    /** The window's rows: [toolbar] and [progress] move above or below [body] (see [BarPosition]). */
+    private lateinit var root: LinearLayout
+    private lateinit var toolbar: View
+    private lateinit var body: View
     private lateinit var sidebar: View
     private lateinit var sidebarHandle: View
     private lateinit var sidebarHandleLine: View
@@ -514,7 +519,7 @@ class MainActivity : Activity() {
             })
         }
         omniboxList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val toolbar = LinearLayout(this).apply {
+        toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(Palette.BG)
@@ -675,20 +680,21 @@ class MainActivity : Activity() {
             })
         }
         // The sidebar sits on top of the content; on wide windows the content is inset next to it.
-        val body = FrameLayout(this).apply {
+        body = FrameLayout(this).apply {
             addView(content, MATCH_PARENT, MATCH_PARENT)
             addView(scrim, MATCH_PARENT, MATCH_PARENT)
             addView(sidebar, FrameLayout.LayoutParams(dp(SidebarWidth.DEFAULT_DP), MATCH_PARENT, Gravity.START))
             addView(sidebarHandle, FrameLayout.LayoutParams(0, MATCH_PARENT, Gravity.START))
         }
 
-        val root = LinearLayout(this).apply {
+        root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Palette.BG)
-            addView(toolbar, MATCH_PARENT, WRAP_CONTENT)
-            addView(progress, LinearLayout.LayoutParams(MATCH_PARENT, dp(3)))
             addView(body, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         }
+        toolbar.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+        progress.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, dp(3))
+        placeBar(barPosition())
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             // Draw edge-to-edge on every version and pad for system bars and the keyboard ourselves.
             @Suppress("DEPRECATION") // Edge-to-edge is already the default from Android 15.
@@ -1770,7 +1776,28 @@ class MainActivity : Activity() {
             setBackgroundDrawable(ColorDrawable(Palette.PANEL))
             elevation = dp(SIDEBAR_ELEVATION_DP).toFloat()
         }.also { omnibox = it }
-        if (popup.isShowing) popup.update(address, width, WRAP_CONTENT) else popup.showAsDropDown(address)
+        val place = suggestionPlacement(width)
+        if (popup.isShowing) return popup.update(address, 0, place.yOffset, width, place.height)
+        // Wrapping when the list fits lets its text grow with the font size; a fixed height only when it must scroll.
+        popup.height = if (place.height < omniboxList.measuredHeight) place.height else WRAP_CONTENT
+        popup.showAsDropDown(address, 0, place.yOffset)
+    }
+
+    /** Fits the suggestion list, [width] wide, between the address bar and the far edge of the window's content area. */
+    private fun suggestionPlacement(width: Int): DropdownPlacement {
+        omniboxList.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        val anchor = IntArray(2).also { address.getLocationInWindow(it) }
+        val area = IntArray(2).also { root.getLocationInWindow(it) }
+        return barPosition().suggestionPlacement(
+            anchorTop = anchor[1],
+            anchorBottom = anchor[1] + address.height,
+            areaTop = area[1] + root.paddingTop,
+            areaBottom = area[1] + root.height - root.paddingBottom,
+            contentHeight = omniboxList.measuredHeight,
+        )
     }
 
     private fun hideSuggestions() {
@@ -2645,6 +2672,23 @@ class MainActivity : Activity() {
         if (compact && sidebar.visibility == View.VISIBLE) setSidebarVisible(false)
     }
 
+    /** Where the browser bar goes, as saved in Settings (bottom until the user picks). */
+    private fun barPosition(): BarPosition = BarPosition.decode(prefs.getString(KEY_BAR_POSITION, null))
+
+    /** Saves where the browser bar goes and moves it there right away. */
+    private fun setBarPosition(position: BarPosition) {
+        prefs.edit().putString(KEY_BAR_POSITION, position.name).apply()
+        placeBar(position)
+    }
+
+    /** Moves the browser bar and the progress bar above or below the page, leaving the page (and its WebViews) attached. */
+    private fun placeBar(position: BarPosition) {
+        hideSuggestions()
+        root.removeView(toolbar)
+        root.removeView(progress)
+        position.stack(toolbar, progress, body).forEachIndexed { i, row -> if (row !== body) root.addView(row, i) }
+    }
+
     private fun setFullscreen(enabled: Boolean) {
         fullscreen = enabled
         prefs.edit().putBoolean(KEY_FULLSCREEN, enabled).apply()
@@ -2958,6 +3002,7 @@ class MainActivity : Activity() {
         sidebarWidthDp = if (prefs.contains(KEY_SIDEBAR_WIDTH)) prefs.getInt(KEY_SIDEBAR_WIDTH, SidebarWidth.DEFAULT_DP) else null,
         historyRetention = historyRetention(),
         termuxPlacement = termuxPlacement(),
+        barPosition = barPosition(),
     )
 
     /** Reads and checks a backup off the main thread, then lets the user pick what to import. */
@@ -3092,6 +3137,7 @@ class MainActivity : Activity() {
     private fun applyAppSettings(settings: AppSettings) {
         settings.desktopMode?.takeIf { it != desktopMode }?.let { setDesktopMode(it) }
         settings.fullscreen?.let { setFullscreen(it) }
+        settings.barPosition?.let { setBarPosition(it) }
         prefs.edit().apply {
             settings.sidebarVisible?.let { putBoolean(KEY_SIDEBAR, it) }
             settings.sidebarVisibleCompact?.let { putBoolean(KEY_SIDEBAR_COMPACT, it) }
@@ -3780,6 +3826,9 @@ class MainActivity : Activity() {
         list.addView(switchRow(withShortcut(getString(R.string.fullscreen), ShortcutAction.TOGGLE_FULLSCREEN), R.drawable.ic_fullscreen, fullscreen) { setFullscreen(it) })
         list.addView(switchRow(getString(R.string.desktop_mode), R.drawable.ic_desktop, desktopMode) { setDesktopMode(it) })
         list.addView(pageNote(getString(R.string.desktop_mode_note)))
+        list.addView(inlineChoiceRow(getString(R.string.bar_position), BarPosition.entries, barPosition(), { getString(it.labelRes) }, { it.iconRes }) {
+            setBarPosition(it)
+        })
 
         list.addView(sectionLabel(getString(R.string.termux_placement)))
         list.addView(choiceGroup(TermuxPlacement.entries, termuxPlacement(), { getString(it.labelRes) }) {
@@ -3839,6 +3888,46 @@ class MainActivity : Activity() {
                 setOnCheckedChangeListener { _, checked -> if (checked) onPick(option) }
             }, RadioGroup.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
+    }
+
+    /** A setting with a few short [options] on one row: its [label], then a radio button with an icon for each option. */
+    private fun <T> inlineChoiceRow(
+        label: String,
+        options: List<T>,
+        current: T,
+        optionLabel: (T) -> String,
+        optionIcon: (T) -> Int,
+        onPick: (T) -> Unit,
+    ): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = dp(TOUCH_TARGET_DP)
+        setPadding(dp(10), 0, dp(10), 0)
+        val heading = TextView(context).apply {
+            text = label
+            textSize = 14f
+            setTextColor(Palette.TEXT)
+        }
+        addView(heading, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        addView(RadioGroup(context).apply {
+            orientation = RadioGroup.HORIZONTAL
+            options.forEach { option ->
+                addView(RadioButton(context).apply {
+                    id = View.generateViewId()
+                    text = optionLabel(option)
+                    textSize = 14f
+                    setTextColor(Palette.TEXT)
+                    minHeight = dp(TOUCH_TARGET_DP)
+                    getDrawable(optionIcon(option))?.let { d ->
+                        d.setBounds(0, 0, dp(KIND_ICON_DP), dp(KIND_ICON_DP))
+                        setCompoundDrawablesRelative(d, null, null, null)
+                    }
+                    compoundDrawablePadding = dp(6)
+                    isChecked = option == current
+                    setOnCheckedChangeListener { _, checked -> if (checked) onPick(option) }
+                }, RadioGroup.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) })
+            }
+        })
     }
 
     /** A search box on a page, as tall as a touch target. */
@@ -4001,6 +4090,7 @@ class MainActivity : Activity() {
         const val HISTORY_FILE = "history.json"
         const val KEY_HISTORY_RETENTION = "history_retention"
         const val KEY_TERMUX_PLACEMENT = "termux_placement"
+        const val KEY_BAR_POSITION = "bar_position"
 
         /** History rows drawn at once; more are reached by searching. */
         const val HISTORY_SHOWN = 200

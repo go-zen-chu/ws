@@ -91,6 +91,9 @@
     <string name="action_toggle_fullscreen">Toggle full screen</string>
     <string name="save_session">Save session</string>
     <string name="open_termux">Open Termux</string>
+    <string name="bar_position">Browser bar</string>
+    <string name="bar_position_top">Top</string>
+    <string name="bar_position_bottom">Bottom</string>
     <string name="termux_placement">Open Termux at</string>
     <string name="termux_placement_right">Right</string>
     <string name="termux_placement_bottom">Bottom half</string>
