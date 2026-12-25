@@ -158,6 +158,21 @@ class TabGroupsTest {
     }
 
     @Test
+    fun newTabFromAGroupMenuGoesAfterTheGroupsLastTab() {
+        assertEquals(3, TabGroups.newTabIndex(slots, "a"))
+        assertEquals(6, TabGroups.newTabIndex(slots, "b"))
+        assertNull(TabGroups.newTabIndex(slots, "gone"))
+    }
+
+    @Test
+    fun aTabInsertedAfterAGroupsLastTabJoinsIt() {
+        val at = TabGroups.newTabIndex(slots, "a")!!
+        assertEquals("a", TabGroups.groupForInsert(slots[at - 1].group, slots.getOrNull(at)?.group, "a"))
+        val end = TabGroups.newTabIndex(slots, "b")!!
+        assertEquals("b", TabGroups.groupForInsert(slots[end - 1].group, slots.getOrNull(end)?.group, "b"))
+    }
+
+    @Test
     fun normalizeGathersGroupsAndDropsUnknownOnes() {
         val broken = listOf(
             TabSlot(true, "a"),

@@ -1373,6 +1373,9 @@ class MainActivity : Activity() {
     private fun groupMenu(anchor: View, groupId: String) {
         val group = groups.firstOrNull { it.id == groupId } ?: return
         val popup = PopupMenu(this, anchor)
+        popup.setForceShowIcon(true)
+        popup.menu.add(getString(R.string.group_new_tab)).setIcon(R.drawable.ic_add)
+            .setOnMenuItemClickListener { newTabInGroup(groupId); true }
         popup.menu.add(getString(R.string.rename_group)).setOnMenuItemClickListener { renameGroupDialog(groupId); true }
         popup.menu.add(getString(if (group.collapsed) R.string.expand_group else R.string.collapse_group))
             .setOnMenuItemClickListener { setGroupCollapsed(groupId, !group.collapsed); true }
@@ -1401,6 +1404,13 @@ class MainActivity : Activity() {
             true
         }
         popup.show()
+    }
+
+    /** Opens a blank tab at the end of the group and shows it, expanding the group so the tab is visible. */
+    private fun newTabInGroup(groupId: String) {
+        val index = TabGroups.newTabIndex(tabs.map { it.slot() }, groupId) ?: return
+        groups = groups.map { if (it.id == groupId) it.copy(collapsed = false) else it }
+        newTab(index = index, group = groupId)
     }
 
     /** Applies a new tab arrangement from [TabGroups], dropping groups left without tabs. */
