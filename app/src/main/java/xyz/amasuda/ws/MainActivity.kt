@@ -2407,11 +2407,7 @@ class MainActivity : Activity() {
     /** Adds the current tab's pages behind (or ahead of) the current one to [menu]; false when there are none. */
     private fun addHistoryItems(menu: Menu, back: Boolean): Boolean {
         val wv = activeTab?.webView ?: return false
-        val list = wv.copyBackForwardList()
-        val entries = (0 until list.size).map { i ->
-            list.getItemAtIndex(i).let { HistoryEntry(it.title.orEmpty(), it.url.orEmpty()) }
-        }
-        val jumps = if (back) History.back(entries, list.currentIndex) else History.forward(entries, list.currentIndex)
+        val jumps = historyJumps(wv, back)
         jumps.forEach { jump ->
             menu.add(jump.label).setOnMenuItemClickListener {
                 if (wv.canGoBackOrForward(jump.steps)) wv.goBackOrForward(jump.steps)
@@ -2419,6 +2415,38 @@ class MainActivity : Activity() {
             }
         }
         return jumps.isNotEmpty()
+    }
+
+    /** The pages behind (or ahead of) [wv]'s current one, nearest first. */
+    private fun historyJumps(wv: WebView, back: Boolean): List<HistoryJump> {
+        val list = wv.copyBackForwardList()
+        val entries = (0 until list.size).map { i ->
+            list.getItemAtIndex(i).let { HistoryEntry(it.title.orEmpty(), it.url.orEmpty()) }
+        }
+        return if (back) History.back(entries, list.currentIndex) else History.forward(entries, list.currentIndex)
+    }
+
+    /**
+     * Gives the menu one-tap Back and Forward (greyed out with nowhere to go) for windows without the toolbar's ← / →.
+     * Their long-press lists follow only when there is more than one page to pick from, to keep the menu short.
+     */
+    private fun addHistoryMenu(menu: Menu) {
+        val wv = activeTab?.webView
+        listOf(true, false).forEach { back ->
+            val (label, action, icon) = if (back) {
+                Triple(R.string.back, ShortcutAction.BACK, R.drawable.ic_back)
+            } else {
+                Triple(R.string.forward, ShortcutAction.FORWARD, R.drawable.ic_forward)
+            }
+            val canGo = if (back) wv?.canGoBack() == true else wv?.canGoForward() == true
+            menu.add(withShortcut(getString(label), action)).setEnabled(canGo).setIcon(icon)
+                .setOnMenuItemClickListener { if (back) goBack() else goForward(); true }
+            if (wv != null && History.offersList(historyJumps(wv, back))) {
+                val pages = menu.addSubMenu(getString(if (back) R.string.back_history else R.string.forward_history))
+                pages.item.setIcon(R.drawable.ic_history)
+                addHistoryItems(pages, back)
+            }
+        }
     }
 
     private fun reload() {
@@ -3655,19 +3683,13 @@ class MainActivity : Activity() {
         popup.setForceShowIcon(true)
         val menu = popup.menu
         val onPage = activeTab?.let { !it.isHome && it.page == null } == true
+        // The back / forward buttons, and so their long-press lists, are hidden on compact: there is no room for them
+        // beside the address, and the back gesture cannot go forward. So they lead the menu, like in Chrome.
+        if (compact) addHistoryMenu(menu)
         // Operations on tabs live in the tab list (+, search, long-press a tab); reopening has no other button.
         menu.add(withShortcut(getString(R.string.action_reopen_tab), ShortcutAction.REOPEN_TAB)).setEnabled(closedTabs.isNotEmpty())
             .setIcon(R.drawable.ic_undo)
             .setOnMenuItemClickListener { reopenClosedTab(); true }
-        // The back / forward buttons, and so their long-press lists, are hidden on compact.
-        if (compact) {
-            val backPages = menu.addSubMenu(getString(R.string.back_history))
-            backPages.item.isEnabled = addHistoryItems(backPages, back = true)
-            backPages.item.setIcon(R.drawable.ic_back)
-            val forwardPages = menu.addSubMenu(getString(R.string.forward_history))
-            forwardPages.item.isEnabled = addHistoryItems(forwardPages, back = false)
-            forwardPages.item.setIcon(R.drawable.ic_forward)
-        }
         menu.add(getString(R.string.open_in_external_browser)).setEnabled(onPage).setIcon(R.drawable.ic_open_in_new).setOnMenuItemClickListener {
             activeTab?.let { openExternal(it.url) }
             true

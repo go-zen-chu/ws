@@ -19,6 +19,9 @@ object History {
     fun forward(entries: List<HistoryEntry>, current: Int, limit: Int = LIMIT): List<HistoryJump> =
         jumps(entries, current, 1, limit)
 
+    /** Whether [jumps] are worth a list of their own: a single page is already one tap away as plain Back / Forward. */
+    fun offersList(jumps: List<HistoryJump>): Boolean = jumps.size > 1
+
     /** The pages from [current] towards [direction] (-1 or 1), nearest first. */
     private fun jumps(entries: List<HistoryEntry>, current: Int, direction: Int, limit: Int): List<HistoryJump> {
         if (current !in entries.indices) return emptyList()
