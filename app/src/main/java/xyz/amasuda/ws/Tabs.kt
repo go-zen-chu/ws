@@ -50,7 +50,7 @@ object TabSearch {
     }
 }
 
-/** Favicons are shared by every page of a host, so tabs restored without loading can still show one. */
+/** Host keys and letter badges for favicons. */
 object Favicons {
     private val HOST = Regex("^[a-z0-9.-]+$")
 
@@ -68,28 +68,65 @@ object Favicons {
     }
 }
 
+/** The last favicon seen for each host, the fallback for tabs whose page has not sent one yet. */
+interface HostIconCache<I : Any> {
+    /** The icon stored for the URL's host, or null. */
+    fun load(url: String): I?
+
+    /** Stores [icon] for the URL's host. */
+    fun save(url: String, icon: I)
+}
+
+/**
+ * One tab's favicon: the icon its own page sent, so tabs on the same host can show different icons.
+ * Not saved; restored and new tabs show the host's cached icon until their page sends one.
+ */
+class TabFavicon<I : Any>(private val isSame: (I, I) -> Boolean) {
+    private var own: I? = null
+    private var ownHost: String? = null
+
+    /** Records the icon the page at [url] sent and caches it for the host; false when it is already shown. */
+    fun receive(url: String, icon: I, cache: HostIconCache<I>): Boolean {
+        cache.save(url, icon)
+        val previous = own
+        own = icon
+        ownHost = Favicons.keyFor(url)
+        return previous == null || !isSame(previous, icon)
+    }
+
+    /** Forgets the tab's icon once it leaves the host; within a host it stays until the new page sends its own. */
+    fun navigated(url: String) {
+        if (Favicons.keyFor(url) != ownHost) {
+            own = null
+            ownHost = null
+        }
+    }
+
+    /** The icon to draw: the tab's own, else the host's cached one. */
+    fun shown(url: String, cache: HostIconCache<I>): I? = own ?: cache.load(url)
+}
+
 /** Favicons kept in the cache directory, one PNG per host (see [Favicons.keyFor]). */
-class FaviconStore(context: Context) {
+class FaviconStore(context: Context) : HostIconCache<Bitmap> {
     private val dir = File(context.cacheDir, "favicons")
     private val loaded = mutableMapOf<String, Bitmap?>()
 
-    fun load(url: String): Bitmap? {
+    override fun load(url: String): Bitmap? {
         val key = Favicons.keyFor(url) ?: return null
         // Hosts without a stored icon are remembered as null too, so redraws do not hit the disk.
         if (key !in loaded) loaded[key] = BitmapFactory.decodeFile(File(dir, "$key.png").path)
         return loaded[key]
     }
 
-    /** Returns false when the icon is already the stored one, so callers can skip redrawing. */
-    fun save(url: String, icon: Bitmap): Boolean {
-        val key = Favicons.keyFor(url) ?: return false
-        if (load(url)?.sameAs(icon) == true) return false
+    /** Skips the disk when the icon is already the stored one. */
+    override fun save(url: String, icon: Bitmap) {
+        val key = Favicons.keyFor(url) ?: return
+        if (load(url)?.sameAs(icon) == true) return
         loaded[key] = icon
         // The cache may be cleared at any time; the icon simply comes back on the next visit.
         runCatching {
             dir.mkdirs()
             File(dir, "$key.png").outputStream().use { icon.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
-        return true
     }
 }
