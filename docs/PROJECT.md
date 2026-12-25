@@ -74,7 +74,7 @@ wide (DeX)                                    compact (phone)
   - onto the lower half of a group's header: becomes the group's first tab
   - between two tabs of the same group: joins it; anywhere else (including the upper half of a header): leaves its group
 - The tabs of a group always stay together: a tab opened from a grouped tab (links, `target=_blank`, background tabs) joins its group, and any tab inserted inside a group joins it (`TabGroups.groupForInsert`). Removing a tab from the middle of a group moves it after the group
-- Tap a header to collapse / expand. A collapsed group shows only its header and hides all its tabs, the shown one included: the page stays in the web area, the header is highlighted in its place, and keys (J / K, Ctrl+Tab) can still switch to hidden tabs (`TabGroups.rows`, `TabGroups.rowShowing`). Long-press or right-click a header for rename, collapse / expand, color, ungroup and close group
+- Tap a header to collapse / expand. A collapsed group shows only its header and hides all its tabs, the shown one included: the page stays in the web area, the header is highlighted in its place, and keys (J / K, Ctrl+Tab) can still switch to hidden tabs (`TabGroups.rows`, `TabGroups.rowShowing`). Long-press or right-click a header for + New tab (a blank tab at the end of the group, made active; a collapsed group expands), rename, collapse / expand, color, ungroup and close group (`TabGroups.newTabIndex`)
 - **Move a group**: long-press its header and drag it (touch or mouse); releasing without moving opens the group menu instead. A blue line shows where the whole group lands, keeping its tabs' order. It never lands among the pinned tabs, and a drop inside another group moves to that group's nearer edge (`TabGroups.gapAt`, `TabGroups.moveGroup`)
 - Groups without tabs are removed. Sessions saved with broken groups (unknown ids, split groups) are repaired on load (`TabGroups.normalize`)
 
@@ -489,6 +489,7 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 
 - [x] Accessibility checks on every PR (Android Lint + ATF under Robolectric) and the fixes they found: 48dp touch targets, contrast of muted text, labels for × and the drawer scrim, a distinct ★ label, headings, hiding the page behind the phone drawer
 
+- [x] + New tab in a group's header menu opens a tab inside that group
 - [x] A larger, clearer collapse chevron on group headers
 - [x] Drag a group's header to move the whole group
 - [x] Collapsing a group hides all its tabs, including the shown one
@@ -588,3 +589,4 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-12-12 | A collapsed group hides all its tabs, the shown one too (not Chrome's "keep the active tab visible"); its header is highlighted instead and the list scrolls to it | The owner wants a collapsed group to tidy the list away completely. Highlighting the header still tells where the shown page lives |
 | 2026-12-12 | Group headers use a vector chevron (`ic_chevron`, tinted with the text color, rotated for collapsed) instead of the ▾ / ▸ glyphs, and are at least 48dp tall | The 12sp glyphs were too small to read; a drawable renders the same on every device font, and since the whole header toggles the group, its height is the touch target |
 | 2026-12-12 | Check accessibility on every PR with Android Lint (accessibility issues as errors) and Google's ATF run by Robolectric on the JVM over real screens, failing on ATF warnings too; fix to 48dp touch targets everywhere, DeX included | No emulator in CI, and the UI is built in code, so lint alone sees little. ATF on a rendered window covers touch targets, contrast and labels like Lighthouse does for the web. Tab rows grow from 36dp to 48dp (like the group headers) since the same list is used by touch on DeX and phones |
+| 2026-12-25 | The group menu gets "+ New tab" first: a blank tab after the group's last tab, active, with the group expanded so it shows | Opening a tab and dragging it into a group took two steps. The end of the group matches where a new tab goes in Chrome, and a "+" like the sidebar's new-tab button keeps the label short (PopupMenu items have no icons) |

@@ -272,6 +272,10 @@ object TabGroups {
         else -> null
     }
 
+    /** Where a new tab opened from [group]'s menu goes: right after the group's last tab, or null if it has none. */
+    fun newTabIndex(slots: List<TabSlot>, group: String): Int? =
+        slots.indexOfLast { it.group == group }.takeIf { it >= 0 }?.plus(1)
+
     /**
      * Repairs stored tabs: unknown groups and groups on pinned tabs are dropped, and the tabs of each group are
      * gathered where the group first appears.
