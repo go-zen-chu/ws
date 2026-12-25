@@ -69,6 +69,19 @@ class UserScriptStore(private val dir: File) : UserScriptRepository {
         Unit
     }
 
+    /** Every installed script with its values, for a backup. */
+    fun backups(): List<ScriptBackup> = synchronized(lock) {
+        list().map { s -> ScriptBackup(s, valueKeys(s.id).associateWith { key -> getValue(s.id, key).orEmpty() }) }
+    }
+
+    /** Stores [backup] as it is, in place of the script with its id and all of that script's values. */
+    fun restore(backup: ScriptBackup) = synchronized(lock) {
+        write(backup.script)
+        val values = JSONObject()
+        backup.values.forEach { (key, json) -> runCatching { values.put(key, JSONArray("[$json]").get(0)) } }
+        writeValues(backup.id, values)
+    }
+
     override fun getValue(id: String, key: String): String? = synchronized(lock) {
         valuesOf(id).opt(key)?.let { v -> JSONArray().put(v).toString().let { it.substring(1, it.length - 1) } }
     }

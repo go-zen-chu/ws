@@ -28,6 +28,9 @@ class BrowserTab(
     /** A tab with nothing loaded shows the home screen. */
     val isHome: Boolean get() = webView == null && url.isBlank()
 
+    /** The app page this tab shows instead of a web page; never one with a WebView, so a page cannot pose as it. */
+    val page: InternalPage? get() = if (webView == null) InternalPage.of(url) else null
+
     /** Title and URL, for tooltips on tabs that may show only an icon. */
     fun details(home: String): String = listOf(label(home), url).filter { it.isNotBlank() }.distinct().joinToString("\n")
 

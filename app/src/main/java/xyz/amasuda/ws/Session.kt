@@ -131,6 +131,11 @@ class SessionStore(context: Context) {
         prefs.edit().putString(KEY_NAMED, Session.encode(Session.upsert(listNamed(), session))).apply()
     }
 
+    /** Puts [sessions] in place of every named session, e.g. after an import. */
+    fun replaceNamed(sessions: List<Session>) {
+        prefs.edit().putString(KEY_NAMED, Session.encode(sessions)).apply()
+    }
+
     /** Deletes expired autosave sessions, keeping the one named [open]. */
     fun pruneAutosaves(now: Long, open: String?) {
         val named = listNamed()
