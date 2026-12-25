@@ -2,4 +2,6 @@
 <resources>
     <item name="sidebar" type="id" />
     <item name="scrim" type="id" />
+    <item name="tab_list" type="id" />
+    <item name="action_close_tab" type="id" />
 </resources>

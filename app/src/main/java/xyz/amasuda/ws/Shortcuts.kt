@@ -8,13 +8,16 @@ import org.json.JSONObject
 /** A key plus the exact set of modifiers that must be held. */
 data class KeyBinding(val keyCode: Int, val modifiers: Int = 0) {
 
-    fun label(): String = buildString {
-        if (modifiers and CTRL != 0) append("Ctrl+")
-        if (modifiers and ALT != 0) append("Alt+")
-        if (modifiers and SHIFT != 0) append("Shift+")
-        if (modifiers and META != 0) append("Meta+")
-        append(keyName(keyCode))
-    }
+    fun label(): String = keys().joinToString("+")
+
+    /** The keys to press, modifiers first, e.g. ["Ctrl", "Shift", "T"]; drawn as separate keycaps. */
+    fun keys(): List<String> = listOfNotNull(
+        "Ctrl".takeIf { modifiers and CTRL != 0 },
+        "Alt".takeIf { modifiers and ALT != 0 },
+        "Shift".takeIf { modifiers and SHIFT != 0 },
+        "Meta".takeIf { modifiers and META != 0 },
+        keyName(keyCode),
+    )
 
     fun encode(): String = "$keyCode:$modifiers"
 
@@ -92,6 +95,11 @@ enum class ShortcutAction(val labelRes: Int, val defaults: List<KeyBinding>) {
     TAB_8(R.string.action_tab_n, listOf(KeyBinding.ctrl(KeyEvent.KEYCODE_8))),
     LAST_TAB(R.string.action_last_tab, listOf(KeyBinding.ctrl(KeyEvent.KEYCODE_9))),
     SEARCH_TABS(R.string.search_tabs, listOf(KeyBinding(KeyEvent.KEYCODE_A, KeyBinding.CTRL or KeyBinding.SHIFT))),
+    // Chrome's key. It is VS Code's Replace on github.dev, but history is used more often in ws; it can be reassigned.
+    SHOW_HISTORY(R.string.history, listOf(KeyBinding.ctrl(KeyEvent.KEYCODE_H))),
+    // The usual settings key in desktop apps. It is VS Code's Settings on github.dev too; it can be reassigned.
+    SHOW_SETTINGS(R.string.settings, listOf(KeyBinding.ctrl(KeyEvent.KEYCODE_COMMA))),
+    SHOW_USER_SCRIPTS(R.string.user_scripts, emptyList()),
     TOGGLE_PIN(R.string.action_toggle_pin, emptyList()),
     FOCUS_ADDRESS(R.string.action_focus_address, listOf(KeyBinding.ctrl(KeyEvent.KEYCODE_L))),
     RELOAD(R.string.reload, listOf(KeyBinding.ctrl(KeyEvent.KEYCODE_R), KeyBinding(KeyEvent.KEYCODE_F5))),

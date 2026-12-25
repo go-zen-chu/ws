@@ -1,0 +1,30 @@
+{
+  "format": "ws-settings",
+  "version": 2,
+  "appVersion": "test",
+  "stars": [
+    {
+      "id": "a",
+      "name": "A",
+      "external": false
+    }
+  ],
+  "sessions": {
+    "current": null,
+    "named": [
+      {
+        "active": 0,
+        "savedAt": 1,
+        "tabDisplay": "TITLE",
+        "tabs": []
+      }
+    ]
+  },
+  "history": [
+    {
+      "url": "https://a.example",
+      "title": "",
+      "time": 1
+    }
+  ]
+}

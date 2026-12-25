@@ -37,37 +37,43 @@ wide (DeX)                                    compact (phone)
 ┌──────────────────────────────────────┐      ┌───────────────────┐
 │ ☰ ← → ⟳ [ address bar  ] ★ ⛶ >_ ⋮    │      │ ☰ [address] ★ >_ ⋮│
 ├────────┬─────────────────────────────┤      ├───────────────────┤
-│Tabs ▾ +│                             │      │┌──────┐           │
+│Tabs   ⌕│                             │      │┌──────┐           │
 │ pinned │   WebView / Home            │      ││Tabs  │  WebView  │
 │▾ Group │                             │      ││      │           │
 │   tab  │                             │      │└──────┘ (overlay) │
-│ tab    │                             │      └───────────────────┘
+│ + New  │                             │      └───────────────────┘
 └────────┴─────────────────────────────┘
 ```
 
 - Two rows: **toolbar → content**, with the sidebar (the **vertical tab list**) left of the content
-- ★ at the top right opens the stars; sessions, keyboard shortcuts and the other settings are in the menu ⋮
+- ★ at the top right opens the stars; the menu ⋮ has the page's actions, sessions and a few toggles, and opens the app's own pages (Settings, History, User scripts; see [App pages](#app-pages))
 - wide: the sidebar sits beside the content (its visibility is remembered)
-- Drag the sidebar's right edge to resize it (touch and mouse; on DeX the pointer becomes a left-right arrow). A grip (a short bar) in the middle of the edge shows where to grab, and the tooltip explains it; the edge and grip turn blue while hovered. From the moment the edge is grabbed until release, the edge thickens to 6dp in a brighter blue, the sidebar gets a blue tint and a 2dp outline, a label beside the edge shows the width in dp (with "min" / "max" at a bound), and touch gives a short vibration. Double-tap (double-click) the edge to go back to the default width (184dp). The width is 120dp and up (at most 60% of the window on wide, 85% on compact, and 560dp) and is shared by wide and compact
-- compact: the sidebar is a drawer over the content and starts hidden. The content behind it is dimmed; tapping it closes the drawer. Picking a tab or pressing + closes it too. The back / forward / full-screen buttons are hidden (back is a gesture, full screen is in the menu)
+- Drag the sidebar's right edge to resize it (touch and mouse; on DeX the pointer becomes a left-right arrow). The grab strip straddles the edge (`SidebarEdge`): 12dp into the sidebar and 8dp over the page on wide windows, 24dp over the dim area on phones, above the tab rows so a row's swipe never takes it. A grip (a short bar) in the middle of the edge shows where to grab, and the tooltip explains it; the edge and grip turn blue while hovered. From the moment the edge is grabbed until release, the edge thickens to 6dp in a brighter blue, the sidebar gets a blue tint and a 2dp outline, a label beside the edge shows the width in dp (with "min" / "max" at a bound), and touch gives a short vibration. Double-tap (double-click) the edge to go back to the default width (184dp). The width is 120dp and up (at most 60% of the window on wide, 85% on compact, and 560dp) and is shared by wide and compact
+- compact: the sidebar is a drawer over the content and starts hidden. The content behind it is dimmed; tapping it closes the drawer. Picking a tab or pressing "+ New tab" closes it too. The back / forward / full-screen buttons are hidden (back is a gesture, full screen is in the menu)
 - The sidebar's visibility is remembered separately for wide and compact
 - A tab with nothing open is "Home" (stars, resume a session, tips)
 
 ### Tabs
 
-- Tabs are a **vertical list** in the sidebar, with search (magnifier) and new tab (+) at its top. It scrolls to keep the active tab in view
+- Tabs are a **vertical list** in the sidebar, with search (magnifier) at its top. It scrolls to keep the active tab in view
+- **New tab row**: the list ends with a "+ New tab" row (icon only on the icon rail), as tall as the tab rows, that opens a new tab at the end like Ctrl+T; it is the list's only + button. It is not a tab: it cannot be dragged, swiped or grouped with, and a tab dropped on it moves to the end. It sits outside the tab rows' container (`tabListEnd`) so drag and drop still maps one child per row.
 - **Move**: long-press a tab and drag it up or down (touch or mouse). A blue line shows where it will land, and the list scrolls at its edges. Releasing without moving opens the tab menu (right-click opens it directly)
-- **Swipe to close**: drag a tab to the left (touch or mouse) and it slides over a red trash. Once the trash is fully shown (40% of the row, or the whole trash on the icon rail) it lights up with a tick, and releasing closes the tab like × (Ctrl+Shift+T reopens it); released earlier, the row springs back. Only a drag that first moves mostly left swipes, so scrolling the list and long-press dragging work as before. Pinned tabs are not swiped (`TabSwipe`)
+- **Swipe to close**: drag a tab to the left (touch or mouse) and it slides over a red trash. Once the trash is fully shown (40% of the row, or the whole trash on the icon rail) it lights up with a tick, and releasing closes the tab (Ctrl+Shift+T reopens it); released earlier, the row springs back. Tab rows have no ×, so this, Ctrl+W and the tab menu's Close are how tabs close. Only a drag that first moves mostly left swipes, so scrolling the list and long-press dragging work as before. Pinned tabs are not swiped (`TabSwipe`)
 - **Tab menu**: pin / unpin, add to group (new or existing) / remove from group, tab display, close
 - **Pinned tabs** stay at the top of the list, always show their icon and have no × (Ctrl+W still closes them). They are never grouped, can be reordered among themselves but not mixed with the others; new tabs never land among them. Pinning is saved with the tab in the session
 - **Tab display** (the tab menu → "Tab display"): icon and title (default) / title only / icon only. Icon only narrows the list to a 48dp rail of icons without × (and without resizing). Saved per session (`tabDisplay`), so each workspace can look different
 - **Icons** are the favicon each tab's own page sent (`TabFavicon`), so tabs on the same host can show different icons. The last icon seen for a host is also cached in `cacheDir/favicons/<host>.png` (`FaviconStore`) as the fallback for restored, not-yet-loaded and new tabs; it never replaces a tab's own icon. Without one, the host's first letter is shown (⌂ for Home)
 - **Tooltips** show the title and URL, since icon-only tabs hide the title
-- **Search tabs** (the magnifier at the top of the tab list or Ctrl+Shift+A): every word must appear in the title or URL, ignoring case. Enter opens the first match
+- **Search tabs** (the magnifier at the top of the tab list or Ctrl+Shift+A): every word must appear in the title or URL, ignoring case. Enter opens the first match. It only lists open tabs, each with its favicon, its group's color bar and "Switch to tab" (read out as "Open tab: …"); past pages are found from the address bar
+- **Address bar suggestions**: typing in the address bar shows a list under it (`Omnibox`): first a row that opens what was typed (the address, or a web search), then matching open tabs, then matching pages from the browsing history. Every row is just a title and a URL; a 20dp icon at its start tells the kind: a magnifier (search) or an arrow (address) for the typed row, a browser tab (`ic_tab`) for an open tab (plus its group's color bar), a clock (`ic_history`) for history. Every word must appear in the title or URL; one row per URL, none for a history page already open in a tab or for the shown tab, at most 8 rows. Rows whose address (without `https://www.`) or title starts with the typed text come first; history pages are then ranked by visits weighted by age (today 4, this week 2, this month 1, older 0.5), then by the latest visit
+  - ↓ / ↑ and Tab / Shift+Tab move the highlight, Enter picks it (the first row by default, so Enter alone opens what was typed), Esc closes the list; tapping or clicking a row picks it
+  - Picking a tab switches to it instead of opening the page again; picking a history page loads it in the current tab
+  - Screen readers hear the kind in words, since the icons are not read: "Go to …" / "Search the web for …", "Open tab: …", "History: …, visited …"
+  - The history is searched on the history thread, never while typing on the main thread; the list shows the newest lookup only if the text has not changed since
 
 ### Tab groups
 
-- A **group** is a named, collapsible set of adjacent tabs, drawn as a 48dp-tall header (a vector chevron in the text color, 20dp, or 16dp on the icon rail, pointing down when expanded and right when collapsed; a dot of the group's color, the name, and the tab count in a circle at its right end that stays visible when a long name is cut short) with its tabs indented under it, each with a thin bar of the group's color at its start edge. Groups are saved per session (`groups`)
+- A **group** is a named, collapsible set of adjacent tabs, drawn as a header as tall as a tab row (a vector chevron in the text color, 20dp, or 16dp on the icon rail, pointing down when expanded and right when collapsed; a dot of the group's color, the name, and the tab count in a circle at its right end that stays visible when a long name is cut short) with its tabs indented under it, each with a thin bar of the group's color at its start edge. Groups are saved per session (`groups`)
 - **Colors**: a new group gets the first color of a fixed palette (Chrome's dark-theme group colors: blue, red, yellow, green, pink, purple, cyan, orange, grey) that no other group has, and the least used one once all are taken (`GroupColors`). Groups saved without a color get one on load. The header's menu has Color: a swatch per color, or Auto to pick an automatic one again
 - **Drag and drop** decides grouping (`TabGroups.drop`). While dragging, the list shows the result before release (`TabGroups.effect`): a filled blue box around the tab or header it groups with, otherwise a blue line that is indented when the tab ends up in a group and full width when it does not. A label at the right end says what happens: Move / New group / Add to <group> / Remove from <group> (no label on the icon rail). Dropping onto a tab of its own group is just a move, so it shows a line:
   - onto the middle of a tab: joins its group, or makes a new group "Group N" with it
@@ -82,6 +88,34 @@ wide (DeX)                                    compact (phone)
 
 - Long-press (or right-click) ← / → to list the tab's pages behind / ahead of the current one, nearest first (up to 20, `History`); picking one jumps straight there with `goBackOrForward`
 - On compact, where those buttons are hidden, the same lists are in the menu ⋮ as "Back to…" / "Forward to…"
+
+### Browsing history
+
+- Every web page (http / https) a tab shows is recorded with its URL, title and time; Home, `about:`, `data:` and other non-web pages are not. SPA navigations (`pushState`) count, since they arrive through `doUpdateVisitedHistory`. The title is filled in when the page reports it
+- A reload of a tab's last page updates that visit (and moves it to the top) instead of adding one, and a page replaced by another page of the same tab within 1.5 s (a redirect) is replaced by it (`BrowsingHistory.record`). The newest 10,000 visits are kept at most
+- **Kept for 60 days** by default; Settings → "Keep history for" picks 7 / 30 / 60 / 90 days or forever. Older visits are deleted on every start, before each write and right after a shorter period is picked
+- **History page** (`wsapp://history`: menu ⋮ → History, or Ctrl+H): the visits by day (Today / Yesterday / date), newest first, each with its site's favicon (or first letter), its time and URL, and a search box (every word must appear in the title or URL). Up to 200 rows are drawn; search to reach the rest. Tap a row to open it in this tab (like Chrome's history); long-press (right-click) for Open / Open in new tab / Copy link / Delete
+- **Clear history…** (on the History page and in Settings): the last hour, the last 24 hours or all time (asks first)
+- Ctrl+H is VS Code's Replace on github.dev; ws takes it like Chrome does, and it can be reassigned
+- The address bar suggests history pages while typing (see Tabs)
+- The history stays on the device; nothing is sent anywhere
+
+### App pages
+
+- Settings, the browsing history and the user scripts are **pages of their own** that open in a tab, like Chrome's `chrome://settings`, instead of nested menus and dialogs (`InternalPage`)
+
+  | Page | Address | Opens from | Has |
+  | --- | --- | --- | --- |
+  | Settings | `wsapp://settings` | menu ⋮ → Settings, Ctrl+, | Display (full screen, desktop site), Open Termux at, Keep history for / Show history / Clear history, Manage user scripts, Keyboard shortcuts (the table), Backup (Export / Import data), About (version info, Copy) |
+  | History | `wsapp://history` | menu ⋮ → History, Ctrl+H | See [Browsing history](#browsing-history) |
+  | User scripts | `wsapp://userscripts` | menu ⋮ → User scripts, Settings | See [User scripts](#user-scripts) |
+
+- Opening a page switches to the tab that already shows it; otherwise it opens in the Home tab being shown, or in a new tab after the current one (`InternalPages.target`). Typing the address in the address bar does the same; an unknown `wsapp://` address only shows a toast
+- The address shows in the address bar, the tab has the page's icon and name, and the tab is saved in the session like any other, so a restored session shows the page again. Picking a page from History loads it in that tab, which then becomes an ordinary web tab
+- Pages are native views drawn over the web area (like Home), at most 760dp wide so they stay readable on DeX. They have **no WebView**, so nothing on them is reachable from JavaScript
+- **Web pages cannot reach them**: every `wsapp://` URL is refused before a WebView loads it (`shouldOverrideUrlLoading`), never becomes a tab's URL from a page load (`onPageStarted` / `doUpdateVisitedHistory`), has no link menu, is ignored in shared text, and `BrowserTab.page` is only set for tabs without a WebView. The browsing history records only http(s), so the pages are never in it; the address bar suggests them only as open tabs
+- The prefix lives in one constant (`InternalPage.PREFIX`). Not `ws://`, which reads as the WebSocket scheme
+- **Menu ⋮** now holds only: Reopen closed tab, (on phones) Back to… / Forward to…, Open in external browser, Copy link, Text size, Sessions, Script commands (only when the page has `GM_registerMenuCommand` commands), Full screen, Desktop site, History, User scripts, Settings. Open Termux is the >_ button; Keep history, Clear history, the user script submenus, Open Termux at, Keyboard shortcuts, Export / Import data and About ws moved to the pages
 
 ### Pull to refresh
 
@@ -101,17 +135,17 @@ wide (DeX)                                    compact (phone)
 
 - **Full screen by default**: the status and navigation bars are hidden and appear briefly when you swipe from an edge
 - On DeX the window starts maximized (`com.samsung.android.dex.launchwidth/launchheight = 0`)
-- Toggle with ⛶ in the toolbar, the menu or F11. The state is remembered
+- Toggle with ⛶ in the toolbar, the menu, Settings or F11. The state is remembered
 
 ### Keyboard shortcuts
 
-- Every operation is a `ShortcutAction`, and any keys can be assigned to it (menu → "Keyboard shortcuts")
+- Every operation is a `ShortcutAction`, and any keys can be assigned to it (Settings → "Keyboard shortcuts")
 - An operation can have several keys (e.g. Reload = Ctrl+R / F5)
 - Assigning a key that is already used moves it from the other operation (a toast says so)
 - To avoid stealing typing from pages, only combinations with Ctrl / Alt / Meta, or F1–F12, are allowed
 - Defaults follow Chrome. Keys that clash with github.dev (VS Code), such as Ctrl+/ and F1, are not used by default
 - Tooltips and the menu show the keys currently assigned
-- Menu → "Keyboard shortcuts" shows a two-column table (operation / keys); picking a row adds, removes or resets its keys
+- Settings → "Keyboard shortcuts" is a two-column table (operation / keys, each key drawn as a keycap, e.g. [Ctrl] [Shift] [T], and read out as "Ctrl+Shift+T"); picking a row adds, removes or resets its keys, and "Reset all shortcuts" is under it. The "Keyboard shortcuts" action opens Settings scrolled to it
 
 | Operation | Default |
 | --- | --- |
@@ -120,6 +154,9 @@ wide (DeX)                                    compact (phone)
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | Tab 1–8 / last tab | Ctrl+1–8 / Ctrl+9 |
 | Search tabs | Ctrl+Shift+A (like Chrome) |
+| History page | Ctrl+H (like Chrome) |
+| Settings page | Ctrl+, (also VS Code's Settings on github.dev; can be reassigned) |
+| User scripts page | none |
 | Pin / unpin tab | none |
 | Address bar | Ctrl+L |
 | Reload | Ctrl+R, F5 |
@@ -132,7 +169,7 @@ wide (DeX)                                    compact (phone)
 | Stars (★ menu) | none |
 | Link hints / open a link in a background tab | none (F / Shift+F on a page through the Vim keys, see below) |
 | Open Termux | Ctrl+Alt+T |
-| Keyboard shortcuts | none |
+| Keyboard shortcuts (Settings at the table) | none |
 
 ### Vim keys (built-in user script)
 
@@ -159,7 +196,7 @@ wide (DeX)                                    compact (phone)
 
 - **Scrolling** moves the scrollable box around the focus or the last click, else the page, else the largest visible scrollable box (apps such as chat UIs scroll an inner box)
 - **Find** draws matches with the CSS Custom Highlight API, so the page's DOM is not changed; it is case-insensitive unless the text has a capital letter
-- **Conflicts with a page's own single-key shortcuts** (GitHub's `j` / `k`, `t`, `?` …): the script only takes the keys it binds, and only in visual mode. `i` lets everything through until Esc; menu ⋮ → "User scripts" → "Turn off Vim keys on <host>" turns the script off on that site for good (kept with `GM_setValue`, the page reloads). github.dev and Codespaces (`*.github.dev`) are excluded by default, since VS Code has its own keys
+- **Conflicts with a page's own single-key shortcuts** (GitHub's `j` / `k`, `t`, `?` …): the script only takes the keys it binds, and only in visual mode. `i` lets everything through until Esc; menu ⋮ → "Script commands" → "Turn off Vim keys on <host>" turns the script off on that site for good (kept with `GM_setValue`, the page reloads; the User scripts page → the script → "Stored values" can delete it again). github.dev and Codespaces (`*.github.dev`) are excluded by default, since VS Code has its own keys
 - Keys and labels follow the device language (English / Japanese) through `navigator.language`
 - The script reaches the app only through two **`WS.*` APIs**, which a script must name in `@grant` (a script without any `@grant` does not get them, unlike the GM_* APIs); any script may grant them:
   - `WS.setMode(mode)`: reports visual / insert / hint for the mode display
@@ -187,31 +224,51 @@ wide (DeX)                                    compact (phone)
 - When the WebView does not have the focus (e.g. after a toolbar button) and no text field has it, a printable key without Ctrl / Alt / Meta is handed to the WebView while the page is in visual mode, so all the Vim keys work from there. The keymap also has "Link hints" actions (no default) for starting them from anywhere: the app fires a `ws:command` event on the page (`hints` / `hints-new-tab`), and a toast says so if no script handled it
 - Links inside iframes are not labeled
 
-### Settings export / import
+### Backup export / import
 
-- Menu → "Export settings" saves the keyboard shortcuts and stars as a JSON file (`ws-settings-YYYYMMDD.json`, `{"format": "ws-settings", "version": 1, "keymap": {…}, "stars": […]}`) with the system file picker; "Import settings" reads one back and, after asking, replaces both
-- Import rejects files that are not ws settings, drops keys without a modifier and stars that are not http(s), and reads at most 1 MB
+- Settings → Backup → "Export data…" asks which sections to include (all by default) and saves them as one JSON file (`ws-backup-YYYYMMDD-HHMM.json`) with the system file picker (SAF), so it can go to Google Drive, Downloads or any other document provider without a Google API or sign-in
+- File: `{"format": "ws-settings", "version": 2, "exportedAt", "appVersion" (all four required), "settings", "keymap", "stars", "sessions": {"current", "named"}, "userScripts": [{"script", "values"}], "history"}`; each section is optional. Sections are shaped like the stored data (see [Stored data](#stored-data-sharedpreferences-ws)) but defined on their own (see [Backup file versions and validation](#backup-file-versions-and-validation)); `settings` is `{"desktopMode", "fullscreen", "sidebarVisible", "sidebarVisibleCompact", "sidebarWidth", "historyRetention", "termuxPlacement"}` (sidebar values the user never changed are left out). Tab groups and colors, text sizes and pins travel inside sessions; the built-in Vim keys' on / off and per-site settings inside user scripts
+- Not exported: cookies and site data, page snapshots, favicons, closed tabs
+- Settings → Backup → "Import data…" reads a file (at most 32 MB, off the main thread) and lists its sections with counts, the export date and app version. Each can be ticked off; stars, sessions, user scripts and history can be merged (default) or replaced, while settings and shortcuts replace. Any replace asks for confirmation
+- Merge: stars add those the device has by neither id nor URL; sessions keep the newer of each name, and an unnamed open session becomes "Imported tabs <time>"; user scripts take the newer code and the file's on / off, union of approved hosts, values with the file winning per key (built-in scripts keep the app's code; ones the app does not ship are skipped); history adds visits not already there (same URL and time) and is capped and pruned as usual. Replace deletes the device's other items (never built-in scripts). The open tabs are never touched
+- The file is checked completely before anything is imported (see below). If anything is wrong, nothing is imported and a dialog lists the problems with their place in the file (e.g. `stars[2].url: not an http(s) address`); a file from a newer ws says to update ws
+- Export leaves out what import would refuse (pages that are not web pages, keys the app could not assign, duplicates, items over the limits), so an export always imports
+
+### Backup file versions and validation
+
+The backup feature is new, so no older formats are kept: version 2 is the first and only one read (`BackupMigrations.OLDEST_READABLE`).
+
+- **Format definition**: the file's shape is defined only by the DTOs in `BackupFormat.kt` (`SettingsDto`, `KeymapDto`, `StarDto`, `SessionsDto` / `SessionDto` / `TabDto` / `GroupDto`, `ScriptDto`, `VisitDto`) and their mappers; enum values are spelled through explicit, exhaustive tables. The stores' own JSON (`Keymap.encode`, `Session.toJson`, `UserScript.toJson` …) is never used for the file, so changing how the app stores something does not change backups
+- **One version number, any change bumps it**: `Backup.VERSION` is both what the app writes and the newest it reads. Every change to what export writes, additive or not, bumps it. A reader refuses a file whose `version` is higher than its own, as a whole, with "made by a newer ws (format vN), update ws". Why not a separate `minReaderVersion` for additive changes: readers reject unknown fields (below), and an older app cannot know what a new field means, so letting it import part of a newer file would silently lose data
+- **Older versions**: a file with a lower `version` (but at least `OLDEST_READABLE`) is upgraded by the chain of pure `JSONObject → JSONObject` steps in `BackupMigrations`, one version at a time, then validated as the current version
+- **Strict validation, all or nothing** (`StrictObject` / `StrictArray`): `format`, `version`, `exportedAt`, `appVersion` are required; in every object, required fields must be present and every field must have the right JSON type (integers must be integers); enum values must be known; unknown fields and unknown sections are errors; lists have limits (stars 1,000, sessions 500, tabs and groups per session 1,000, user scripts 200, visits 10,000, keys per action 16); star, visit and tab addresses must be http(s) (tabs may be empty for the home screen); ids (stars, visits, groups in a session), session names and user scripts (by name + namespace) must be unique; text size, sidebar width and the active tab must be in range; keys must be `"<key code>:<modifier bits>"` and usable as shortcuts; a script's source must have a `==UserScript==` block. Every problem is collected (up to 100) with its path, and any problem rejects the whole file; only then are DTOs turned into models. The whole file must be at most 32 MB
+- **Regression guards** (`BackupFormatTest`, run by CI's required `build` job through `testReleaseUnitTest`; files in `app/src/test/resources/testdata/backup/`):
+  - `v<N>.json` is the golden file of each readable version. Today's export must equal `v<VERSION>.json`, and it must import to the expected models
+  - `v<N>-vocabulary.json` lists every enum value version N may hold (shortcut actions, history retentions, Termux placements, tab displays, group colors); `BackupVocabulary` must equal the current one and each is frozen by hash in `FROZEN_VOCABULARIES`, so adding a shortcut action or color also needs a new version (an older app would refuse it as unknown)
+  - Each golden file is frozen by its SHA-256 in `FROZEN_FIXTURES`, which must list exactly the readable versions. Editing a golden file fails, so a change to export forces a new version, a new golden file and hash, and a migration step (checked: every older readable version has a step and its golden file still imports)
+  - `invalid/` holds files that must be refused with exactly the listed problems: newer and older versions, not JSON, not a backup, wrong types, missing fields, unknown enum values, unknown fields and sections, out-of-range numbers, non-web addresses, duplicates, unusable keys, a source without a metadata block, a list over its limit
+- **When changing the format**: bump `Backup.VERSION`, add `v<N>.json` (an export from the new code), `v<N>-vocabulary.json` and their hashes, add the `N-1 → N` migration, keep the older golden files, and add `invalid/` cases for any new rule
 
 ### User scripts
 
 - ws runs **user scripts** (Greasemonkey / Tampermonkey `.user.js` files) natively, without an extension
-- **Install**: open a link to a `*.user.js` file (e.g. Greasy Fork's install button, or type its URL in the address bar), or menu ⋮ → "User scripts" → "Install from URL…" / "Install from file…". ws downloads the script with its `@require` and `@resource` files and shows its name, version, pages it runs on, permissions and `@connect` hosts before installing. Installing a script with the same `@name` and `@namespace` again updates it, keeping its on / off state, allowed hosts and stored values
-- **Manage** (menu ⋮ → "User scripts" → "Manage user scripts…"): each script shows whether it is built in, off or running on the current page; pick one to turn it on / off, see its details, check for an update (from `@downloadURL`, else where it was installed from) or delete it (with its values). "Find scripts on Greasy Fork" opens greasyfork.org
+- **Install**: open a link to a `*.user.js` file (e.g. Greasy Fork's install button, or type its URL in the address bar), or the User scripts page → "Install from URL…" / "Install from file…". ws downloads the script with its `@require` and `@resource` files and shows its name, version, pages it runs on, permissions and `@connect` hosts before installing. Installing a script with the same `@name` and `@namespace` again updates it, keeping its on / off state, allowed hosts and stored values
+- **Manage** (the User scripts page, `wsapp://userscripts`): each script shows a code icon, its version, how many values it stored and where it runs, a "built in" badge for the scripts that come with ws, and an on / off switch that also shows whether it runs (no "off" text). Pick one to turn it on / off, see its details, see its stored values (pick one to delete it, or delete all; e.g. the sites the Vim keys are off on), check for an update (from `@downloadURL`, else where it was installed from) or delete it (with its values). "Find scripts on Greasy Fork" opens greasyfork.org
 - **Built-in scripts** (`assets/userscripts`, now only the Vim keys): installed and turned on at the first start, also for people updating from a version without them. Each start brings them up to the app's copy when it changed, keeping on / off and stored values (a script turned off stays off). They cannot be deleted or checked for updates; "Reset to default" puts the app's copy back. Installing a script with the same `@name` and `@namespace` over a built-in one makes it the user's: the app leaves it alone until it is reset
 - `GM_openInTab` in the background shows the "Opened in a background tab" toast
 - **Where it runs**: `@match` (Chrome match patterns), `@include` / `@exclude` (globs or `/regex/`) and `@exclude-match`, on http(s) pages only. Without `@match` or `@include` it runs everywhere, like Greasemonkey. Top frame only (no iframes). It runs once per document, like Tampermonkey: SPA navigations (`pushState`) do not run it again
 - **When**: `@run-at document-start` and `document-end` run at `onPageCommitVisible` (`document-end` waits for DOMContentLoaded if the page is still loading); `document-idle` (the default) runs at `onPageFinished`. A WebView cannot run code before the page's own scripts, so `document-start` runs later than in Tampermonkey
-- **APIs**: `GM_info`, `unsafeWindow`, `GM_getValue` / `GM_setValue` / `GM_deleteValue` / `GM_listValues`, `GM_addStyle`, `GM_addElement`, `GM_xmlhttpRequest`, `GM_openInTab`, `GM_setClipboard`, `GM_notification` (a toast), `GM_registerMenuCommand` / `GM_unregisterMenuCommand` (in menu ⋮ → "User scripts" while the page is open), `GM_getResourceText` / `GM_getResourceURL`, `GM_log`, and the promise-based `GM.*` versions. Not supported: `GM_addValueChangeListener`, `GM_download`, `GM_cookie`, `GM_getTab(s)` and `FormData` / `Blob` request bodies
+- **APIs**: `GM_info`, `unsafeWindow`, `GM_getValue` / `GM_setValue` / `GM_deleteValue` / `GM_listValues`, `GM_addStyle`, `GM_addElement`, `GM_xmlhttpRequest`, `GM_openInTab`, `GM_setClipboard`, `GM_notification` (a toast), `GM_registerMenuCommand` / `GM_unregisterMenuCommand` (in menu ⋮ → "Script commands" while the page is open), `GM_getResourceText` / `GM_getResourceURL`, `GM_log`, and the promise-based `GM.*` versions. Not supported: `GM_addValueChangeListener`, `GM_download`, `GM_cookie`, `GM_getTab(s)` and `FormData` / `Blob` request bodies
 - **Permissions**: privileged APIs (values, requests, tabs, clipboard, notifications, menu commands) need a matching `@grant`; `@grant none` gets none, and a script without any `@grant` gets them all (Greasemonkey 3 behavior) except ws's own `WS.*`, which must always be named. `GM_xmlhttpRequest` sends the WebView's cookies (unless `anonymous`) and may reach the page's own host and the hosts in `@connect` (`*`, `self`, a domain and its subdomains); for any other host ws asks once ("Allow" remembers it for that script). Redirects are checked the same way
 
 ### About
 
-- Menu ⋮ → "About ws" shows the version name and code, the app ID (tells release and preview apart), the system WebView version and the Android version; "Copy" puts them on the clipboard for bug reports
+- Settings → "About ws" shows the version name and code, the app ID (tells release and preview apart), the system WebView version and the Android version; "Copy version info" puts them on the clipboard for bug reports
 
 ### Stars
 
 - The pages used often are **stars** (a `Star` is a name, a URL and "open in external browser")
-- **★ at the top right** lists the stars (↗ marks external ones) and has "Star this page" and "Edit stars" (edit, move, delete, add). Home lists them too; long-press or right-click one there to edit it
+- **★ at the top right** is filled while the shown page is one of the stars (outlined otherwise, `Star.isStarred`), and lists the stars (↗ marks external ones) and has "Star this page" and "Edit stars" (edit, move, delete, add). Home lists them too, with their favicons; long-press or right-click one there to edit it
 - Defaults: GitHub notifications, GitHub pull requests, GitHub, github.dev, Codespaces
 - "Open in external browser" stars open in a window next to ws on DeX (for sites that need Google sign-in, which a WebView blocks)
 - If a tab for the star is open, ws switches to it instead of creating one. A tab belongs to the most specific star covering its URL (`Star.ownerOf`), so github.com/pulls/… belongs to Pull requests, not GitHub
@@ -250,14 +307,20 @@ wide (DeX)                                    compact (phone)
 ### Look
 
 - A VS Code-like dark theme (`Palette`)
-- Icons are characters for now (☰ ← → ⟳ ★ ⛶ >_ ⋮) at 20sp; search tabs is a vector drawable (`ic_search`) since no font has a clear search glyph
-- The menu ⋮ leaves out tab operations the tab list already has (new tab, search, pin / unpin, groups, tab display); their shortcuts still work. Only "Reopen closed tab" stays, as it has no button
+- **Show, don't tell**: things are marked by icons where an icon is clearer than words, and text stays where an icon would be ambiguous
+  - Toolbar buttons are 24dp Material vector icons (`ic_menu`, `ic_back`, `ic_forward`, `ic_refresh`, `ic_star` / `ic_star_border`, `ic_fullscreen` / `ic_fullscreen_exit`, `ic_terminal`, `ic_more`) instead of the characters ☰ ← → ⟳ ★ ⛶ >_ ⋮, so they render the same in every font. Each still has a tooltip (hover or long-press) and a screen reader label with its shortcut. ⛶ shows whether full screen is on (exit icon while it is), ★ whether the page is starred
+  - Every item of the menu ⋮ has an icon before its label (`PopupMenu.setForceShowIcon`); labels stay, since several actions have no well-known icon
+  - Action rows on the app pages (Show / Clear history, Manage user scripts, Reset all shortcuts, Export / Import data, Copy version info, the install rows) and Home's session rows have a 20dp icon (`kindIcon`); the Settings switches have one before their label. History rows and Home's stars show the site's favicon (`siteIcon`, the same as tab rows)
+  - Kept as text: section headings, the mode pill's key help, toasts, dialog messages, the Home tips, history retention and Termux placement choices, group names. These explain something an icon cannot, or are read once
+- The menu ⋮ leaves out tab operations the tab list already has (new tab, search, pin / unpin, groups, tab display); their shortcuts still work. Only "Reopen closed tab" stays, as it has no button. Settings, history and user scripts are managed on their own pages (see [App pages](#app-pages)), so the menu stays one short list
 
 ### Accessibility
 
-- Everything tappable is at least **48dp × 48dp** (`TOUCH_TARGET_DP`): toolbar buttons, tab rows and their ×, group headers, list rows, text fields. The address bar is 48dp tall with its pill drawn smaller inside; on the icon rail the rows fill the full 48dp width
+- Everything tappable is at least **48dp × 48dp** (`TOUCH_TARGET_DP`): toolbar buttons, the tab list's search and +, list rows, text fields. The address bar is 48dp tall with its pill drawn smaller inside; on the icon rail the rows fill the full 48dp width
+- **Exception: the tab list** is dense so many tabs fit: tab rows and group headers are 40dp on phones (`TAB_ROW_TOUCH_DP`) and 32dp on wide windows (`TAB_ROW_POINTER_DP`, DeX with a mouse or trackpad; `tabRowDp()`). Both are well above WCAG 2.5.8's 24px minimum target. `AccessibilityTest` holds only the rows inside the tab list (`R.id.tab_list`) to those sizes and everything else to 48dp
+- Tab rows have no × (closing is by swiping left, Ctrl+W / `x` in the Vim keys, or the tab menu's Close). Every tab row offers screen readers a **"Close tab" action** (TalkBack's actions menu), and the tab menu has Close
 - Text has at least **4.5:1 contrast** on its background; `Palette.MUTED` is the dimmest grey that meets it on every panel color
-- Every control has a label for screen readers (icon buttons, ×: "Close <tab>", the drawer's dim area: "Hide the tab list"), with no two controls sharing one (the ★ button is "Stars menu", the Home heading "Stars"). Section labels are headings
+- Every control has a label for screen readers (icon buttons, the drawer's dim area: "Hide the tab list"), with no two controls sharing one (the ★ button is "Stars menu", the Home heading "Stars"). Section labels are headings
 - While the phone drawer is open, the page behind it is hidden from screen readers
 - Checked on every PR (see [Accessibility checks](#accessibility-checks))
 
@@ -273,7 +336,7 @@ wide (DeX)                                    compact (phone)
 ### Accessibility checks
 
 - **Android Lint** fails the build on its accessibility checks (`ClickableViewAccessibility`, `ContentDescription`, `GetContentDescriptionOverride`, `KeyboardInaccessibleWidget`, `LabelFor`, `SmallSp`, `SpUsage`; see `lint` in `app/build.gradle.kts`)
-- **`AccessibilityTest`** runs Google's Accessibility Test Framework (ATF, latest preset) on the JVM with Robolectric: it launches `MainActivity` with a seeded session (pinned tab, Home, an open and a collapsed group) and checks the wide window (each tab display, English and Japanese), the phone with the drawer open and with Home, and the tab search dialog. Contrast is judged on a real rendering (`@GraphicsMode(NATIVE)`), and ATF warnings (contrast, duplicate labels) fail like errors
+- **`AccessibilityTest`** runs Google's Accessibility Test Framework (ATF, latest preset) on the JVM with Robolectric: it launches `MainActivity` with a seeded session (pinned tab, Home, an open and a collapsed group) and checks the wide window (each tab display, English and Japanese), the phone with the drawer open and with Home, the tab search dialog, and the app pages (History on DeX and the phone, Settings on DeX and on a Japanese phone, User scripts). Contrast is judged on a real rendering (`@GraphicsMode(NATIVE)`), and ATF warnings (contrast, duplicate labels) fail like errors
 - Intended exceptions are listed in `AccessibilityTest.isIntended` with the reason (the user-sized sidebar's fixed width; the dimmed page behind the open drawer)
 - `AccessibilityCheckerTest` makes sure the checks really catch low contrast, small targets, missing and duplicate labels under Robolectric
 - Test-only dependencies: Robolectric and ATF (they need `android.useAndroidX=true`; the app itself still has no dependencies). Robolectric runs SDK 35 (`src/test/resources/robolectric.properties`) because SDK 36 needs Java 21 and the build uses 17
@@ -297,15 +360,20 @@ wide (DeX)                                    compact (phone)
 | `InputMode.kt` | `InputMode` (visual / insert / hint), as the Vim keys script reports it |
 | `BuiltinScripts.kt` | `BuiltinScripts`: installs the scripts shipped in `assets/userscripts`, keeps them in step with the app, resets them |
 | `assets/userscripts/vim-keys.user.js` | The built-in Vim keys user script (link hints, scrolling, find, tab keys, modes) |
-| `SettingsBackup.kt` | `SettingsBackup`: the exported settings file (shortcuts and stars) and its validation |
+| `Backup.kt` | `Backup` (the export file, its sections and validation), `BackupSection`, `ImportMode`, `AppSettings`, `SessionsBackup`, `ScriptBackup` and `BackupMerge` (how each section merges or replaces) |
+| `BackupFormat.kt` | The backup file's DTOs and mappers (the only code that knows its field names), strict reading (`StrictObject`, `StrictArray`, `BackupProblem`, `BackupRejectedException`) and `BackupMigrations` (older versions → current) |
 | `History.kt` | `History`: the back / forward lists shown on long-pressing ← / → |
+| `InternalPages.kt` | `InternalPage` (the app's own pages and their `wsapp://` addresses) and `InternalPages.target` (which tab a page opens in) |
+| `BrowsingHistory.kt` | `Visit`, `HistoryRetention` (how long visits are kept, 60 days by default), `BrowsingHistory` (what is recorded, merging reloads and redirects, pruning, search, grouping by day) and `HistoryStore` (the history file, read and written on its own thread) |
+| `Omnibox.kt` | `Suggestion` and `Omnibox`: the address bar's suggestions (what was typed, open tabs, history pages) and their ranking |
 | `ZoomGestures.kt` | `PinchSteps` (pinch → text size steps) and `WheelZoom` (Ctrl + wheel → steps) |
 | `UserScript.kt` | `UserScriptMeta` (the `==UserScript==` block), `RunAt`, `GmApi` (grants, including the explicit-only `WS.*`), `UrlPatterns` (`@match` / `@include`), `UserScript` (an installed script with its requires and resources, `@connect` checks) |
 | `UserScriptStore.kt` | `UserScriptRepository`, `UserScriptStore` (scripts and values as files) and `UserScriptInstaller` (downloads a script with its `@require` / `@resource`) |
 | `UserScriptHttp.kt` | `HttpFetcher` / `UrlConnectionFetcher` (requests outside the page, with the WebView's cookies through `CookieJar`), `XhrRequest` (a `GM_xmlhttpRequest` call and its answer) |
 | `UserScriptBridge.kt` | `UserScriptBridge` (one tab's scripts: what to inject per document, the `wsUserScripts` interface and its checks, `WS.run`'s allowed actions), `UserScriptHost` (what it needs from the app), `UserScriptRuntime` (the injected GM_* and `WS.*` APIs) |
 | `Web.kt` | `UrlInput` (address bar input → URL), `UserAgent` (desktop UA), `LinkClicks` (Ctrl+click / middle-click), `PageFixes` (per-site CSS fixes), constants |
-| `Ui.kt` | Colors (`Palette`) and `dp()`, `SidebarWidth` (sidebar width range and which bound a width has reached) |
+| `TermuxPlacement.kt` | `WindowBounds` and `TermuxPlacement` (the "Open Termux at" setting and the launch bounds it gives in a DeX window) |
+| `Ui.kt` | Colors (`Palette`) and `dp()`, `SidebarWidth` (sidebar width range and which bound a width has reached), `SidebarEdge` (the strip that grabs the edge) |
 | `res/values/strings.xml` / `res/values-ja/strings.xml` | UI text in English (default) / Japanese |
 
 ### Stored data (SharedPreferences `ws`)
@@ -319,9 +387,13 @@ wide (DeX)                                    compact (phone)
 | `desktop_mode` / `fullscreen` | Display settings |
 | `sidebar_visible` / `sidebar_visible_compact` | Sidebar visibility for wide / compact |
 | `sidebar_width` | Sidebar width (dp). Fitted to the window with `SidebarWidth.clamp` when shown |
+| `history_retention` | How long the browsing history is kept: a `HistoryRetention` name (`WEEK`, `MONTH`, `TWO_MONTHS`, `THREE_MONTHS`, `FOREVER`). Missing means `TWO_MONTHS` (60 days) |
+| `termux_placement` | Where Termux opens in a DeX window: a `TermuxPlacement` name (`RIGHT`, `BOTTOM`). Missing means `RIGHT` |
 
 Favicons are not in SharedPreferences: they are PNGs in `cacheDir/favicons/` (one per host), which Android may clear at any time; they come back on the next visit.
 Page snapshots are JPEGs in `cacheDir/snapshots/`, named by the SHA-256 of the URL; the file time is the capture time.
+
+The browsing history is `filesDir/history.json`: an array of visits `{"id", "url", "title", "time"}`, newest first. It is read on first use and written on its own thread 3 s after a change (at once when the app goes to the background), to a `.tmp` that is then renamed.
 
 User scripts are not in SharedPreferences either, since they and their `@require`s can be large: `filesDir/userscripts/<id>.json` holds a script (`{"format": "ws-userscript", "version": 1, "source", "requires": [code…], "resources": {name: {"url", "mimeType", "base64"}}, "sourceUrl", "enabled", "approvedHosts", "installedAt", "updatedAt", "builtin"}`; `builtin` is missing in older files and then false) and `<id>.values.json` its `GM_setValue` values. The id is a name-based UUID of `@namespace` + `@name`. Files are written to a `.tmp` and renamed.
 
@@ -336,9 +408,10 @@ User scripts are not in SharedPreferences either, since they and their `@require
 - **Built-in scripts**: `onCreate` reads `assets/userscripts/*.user.js` and `BuiltinScripts.sync()` installs or updates them in `UserScriptStore` before the session is restored
 - **Vim keys**: the built-in script (`@run-at document-start`) adds a capture-phase `keydown` listener on `window`, draws hints, the find bar and the help in closed shadow roots (so page CSS does not touch them) and reports the mode through `WS.setMode` → `UserScriptBridge.setMode` → `TabScriptHost.setMode` → `BrowserTab.inputMode` and the pill. Tab keys call `WS.run` → `UserScriptBridge.run`, which checks the grant and the allowed actions, then `TabScriptHost.isUserTyping()` (visible tab, key pressed within 1.5 s) before `perform(action)`
 - **Sidebar**: `body` (a FrameLayout) stacks the content, the scrim (compact only) and the sidebar. On wide the content's left margin is the sidebar width. The margin is applied by reassigning the LayoutParams (only mutating `marginStart` is not re-resolved after the first layout, which left a blank strip when the sidebar was hidden)
+- **App pages**: `activate` shows `pageScroll` (over the web area, like `home`) for a tab whose `BrowserTab.page` is set and draws it with `renderPage`; such a tab never gets a WebView. `refreshPage` redraws the shown page after its data changes (shortcuts, scripts, history cleared), keeping the scroll position
 - **Renderer crash**: `onRenderProcessGone` destroys that tab's WebView and recreates it when the tab is shown again
 - **Page snapshots**: `onStop` → `saveSnapshot()` draws the shown WebView (shifted by its scroll position) into a bitmap that `PageSnapshotStore` writes on a background thread. When `activate` creates a WebView, `coverWithSnapshot` puts the stored picture in an `ImageView` above it (`BrowserTab.snapshot`); `onPageFinished` → `postVisualStateCallback` removes it once the new page is drawn
-- **Other apps**: the external browser and Termux open in an adjacent window with `FLAG_ACTIVITY_LAUNCH_ADJACENT`. `intent://` URLs lose their component / selector and are limited to BROWSABLE
+- **Other apps**: the external browser and Termux open in an adjacent window with `FLAG_ACTIVITY_LAUNCH_ADJACENT`. When ws is a freeform window (DeX; detected from the configuration's windowing mode or Samsung's `semDesktopModeEnabled`) and the menu's "Open Termux at" is "Bottom half", Termux instead opens with `ActivityOptions.setLaunchBounds` over the bottom half of ws's window (`TermuxPlacement.launchBounds`); ws's own window is not resized, since apps cannot resize their freeform window. Phone split screen ignores the setting: Android picks the side. `intent://` URLs lose their component / selector and are limited to BROWSABLE
 
 ### Build and distribution
 
@@ -425,9 +498,12 @@ scripts/install.sh release      # install the latest GitHub Release as ws
 - [ ] Vim keys: do all keys work on the phone with a Bluetooth keyboard, on DeX and on a Quest? Does a key typed while a toolbar button has the focus reach the page (`forwardToPage`)? Does `j` / `k` scroll the right box on GitHub, Claude and Gmail? Does find (`/`) highlight in the WebView version on the device? Is Esc delivered to the page (not turned into Back) on each device?
 - [ ] Vim keys migration: after updating from a release without it, is "ws Vim keys" installed and on? Does turning it off survive an app update, and does "Reset to default" work?
 - [ ] Mode display: does it appear / disappear with the animation when a Bluetooth keyboard connects / disconnects, on the phone, on DeX (including the DeX keyboard cover or a PC keyboard with DeX for PC) and on a Quest? Does any keyboard-less setup still show it (a device that lists a built-in or receiver as an alphabetic keyboard)?
-- [ ] Settings export / import: does the file picker save to and open from Downloads / Drive?
+- [ ] Backup export / import: does the file picker save to and open from Drive and Downloads? Does a full backup with a large history import in reasonable time, and does each merge / replace do what the dialog says?
 - [ ] User scripts: does installing from Greasy Fork and from raw GitHub links work? Do popular scripts (e.g. ones using `GM_xmlhttpRequest`, `@require` jQuery, menu commands) behave as in Tampermonkey? Is `document-start` early enough for the scripts that use it?
 - [ ] Does the UI switch between English and Japanese with the device language, and does any text overflow in either language?
+- [ ] Open Termux at "Bottom half" on DeX: does Termux open over the bottom half of ws, including when Termux is already running (launch bounds may only apply to a new task)? Does "Right" still open as before?
+- [ ] App pages: do Settings, History and User scripts read well on the phone and on DeX (switches, radio buttons, the shortcut table)? Does Ctrl+, reach ws on DeX, and is losing VS Code's Settings key on github.dev acceptable?
+- [ ] Browsing history: are GitHub's SPA navigations and sign-in redirects recorded once each, with the right titles? Does Ctrl+H reach ws on DeX, and is losing VS Code's Replace (Ctrl+H) on github.dev acceptable?
 
 ### DeX / app usability
 
@@ -436,14 +512,13 @@ scripts/install.sh release      # install the latest GitHub Release as ws
 - [ ] Middle-click a tab to close it
 - [ ] Hold the pointer still at the tab list's edge to keep scrolling while dragging (today it scrolls only while the pointer moves)
 - [ ] Open image links (avatars etc.) in a new tab from the long-press menu (only text links today)
+- [ ] Suggest stars in the address bar too
 - [ ] Switching tabs on compact (swipe or a tab overview)
-- [ ] Replace the character icons with vector icons
 - [ ] Find in page (Ctrl+F clashes with github.dev; needs thought)
 - [ ] Mouse back / forward buttons
 
 ### User scripts
 
-- [ ] Include user scripts in settings export / import
 - [ ] Check for updates automatically (e.g. once a day, from `@updateURL`)
 - [ ] Run scripts in iframes (needs a per-frame injection the WebView does not offer without AndroidX)
 - [ ] `GM_addValueChangeListener`, `FormData` / `Blob` request bodies, `GM_download`
@@ -452,7 +527,6 @@ scripts/install.sh release      # install the latest GitHub Release as ws
 ### Sessions
 
 - [ ] Also restore WebView back history and scroll position (the snapshot shows the old scroll position, then the page reloads at the top)
-- [ ] Export / import sessions (moving devices, backups)
 - [ ] A note per session (what the work is)
 
 ### Integration
@@ -482,11 +556,16 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 ### Quality
 
 - [ ] More UI tests with Robolectric (behavior, not only accessibility): tab drag, session restore, shortcuts
-- [ ] Accessibility checks for the other dialogs (shortcuts, sessions, user scripts) and the swipe / drag states
+- [ ] Accessibility checks for the other dialogs (sessions, stars, the user script and backup dialogs) and the swipe / drag states
 - [ ] Split tab management, sidebar and dialogs out of `MainActivity` as it grows
 
 ### Done
 
+- [x] Show, don't tell: vector icons on the toolbar (with full screen and starred states), icons in the menu ⋮ and on page action rows, favicons on history and Home star rows, keycaps in the shortcut table, a "built in" badge and no "off" text on user script rows (replaces "Replace the character icons with vector icons")
+- [x] Settings, History and User scripts as pages in a tab (`wsapp://settings`, `wsapp://history`, `wsapp://userscripts`), with the menu ⋮ cut down to one short list; Ctrl+, opens Settings
+- [x] Choose where Termux opens on DeX: right (as before) or the bottom half of ws's window (menu ⋮ → Open Termux at)
+- [x] Address bar suggestions: what was typed, open tabs and history pages, each kind with its own icon and spoken label; the tab search lists open tabs only again
+- [x] Browsing history: every visited page kept on the device for 60 days by default (configurable), a History dialog (Ctrl+H) grouped by day with search, open / open in new tab / delete, and Clear history
 - [x] Accessibility checks on every PR (Android Lint + ATF under Robolectric) and the fixes they found: 48dp touch targets, contrast of muted text, labels for × and the drawer scrim, a distinct ★ label, headings, hiding the page behind the phone drawer
 
 - [x] A larger, clearer collapse chevron on group headers
@@ -529,6 +608,7 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 - [x] Customizable keyboard shortcuts
 - [x] Keyboard shortcut settings as a table
 - [x] Export / import settings (shortcuts and stars)
+- [x] Export / import everything (history, sessions, shortcuts, stars, user scripts, settings) with per-section merge / replace
 - [x] Vimium-style link hints (F / Shift+F)
 - [ ] Link hints inside iframes
 - [x] compact (phone width) layout: drawer sidebar, trimmed toolbar
@@ -588,4 +668,20 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-12-12 | A collapsed group hides all its tabs, the shown one too (not Chrome's "keep the active tab visible"); its header is highlighted instead and the list scrolls to it | The owner wants a collapsed group to tidy the list away completely. Highlighting the header still tells where the shown page lives |
 | 2026-12-12 | Group headers use a vector chevron (`ic_chevron`, tinted with the text color, rotated for collapsed) instead of the ▾ / ▸ glyphs, and are at least 48dp tall | The 12sp glyphs were too small to read; a drawable renders the same on every device font, and since the whole header toggles the group, its height is the touch target |
 | 2026-12-12 | Check accessibility on every PR with Android Lint (accessibility issues as errors) and Google's ATF run by Robolectric on the JVM over real screens, failing on ATF warnings too; fix to 48dp touch targets everywhere, DeX included | No emulator in CI, and the UI is built in code, so lint alone sees little. ATF on a rendered window covers touch targets, contrast and labels like Lighthouse does for the web. Tab rows grow from 36dp to 48dp (like the group headers) since the same list is used by touch on DeX and phones |
+| 2026-12-12 | The tab list is dense again on wide windows: 32dp tab rows, × and group headers (36dp rows before #39, 48dp after it); phones keep 48dp. ATF checks wide windows against 32dp | The owner found the 48dp list too spread out on DeX. Wide windows are used with a pointer, where 32dp is well above WCAG 2.5.8's 24px minimum; touch-first phones keep the full 48dp |
+| 2026-12-12 | The sidebar's resize strip straddles its edge (12dp inside, 8dp past it on wide windows and 24dp on phones) and is a sibling above the sidebar instead of a strip inside it | The strip used to lie only inside the sidebar, so presses on or just past the visible line (where people aim) fell on the page or the drawer's dim area and did nothing; next to the 48dp tab rows of #39 the edge felt harder to catch |
+| 2026-12-12 | Phone tab rows and group headers are 40dp (48dp before) and have no ×; a "Close tab" accessibility action on every row keeps closing reachable for screen readers. ATF holds only the tab list to 40dp / 32dp | The owner found 48dp rows too big on the phone too, and swiping left already closes tabs there, so × only took width from the title. 40dp stays well above WCAG 2.5.8's 24px; the rest of the screen keeps 48dp |
+| 2026-12-13 | No × on tab rows on DeX either | The owner closes tabs with Ctrl+W (or `x`), the right-click menu or a swipe, so × only took width from the title. The "Close tab" accessibility action and the menu's Close keep closing reachable |
+| 2026-12-13 | Browsing history as one JSON file in `filesDir`, read and written on a single background thread with writes batched 3 s, kept 60 days by default (7 / 30 / 60 / 90 days or forever) and capped at 10,000 visits; reloads and redirects within 1.5 s merge into the tab's last visit. Ctrl+H opens it, like Chrome | No dependencies (no Room) and the same "file written aside and renamed" pattern as user scripts; at this size a whole-file rewrite is cheap and simple. Merging per tab keeps sign-in redirect chains and reload-heavy work from flooding the list. Ctrl+H clashes with VS Code's Replace on github.dev, but the owner asked for it and it can be reassigned |
+| 2026-12-13 | Add a "+ New tab" row after the last tab and keep the header's + | Like Chrome's and Arc's vertical tabs, the place to add a tab is where it will appear. The header + stays reachable when the end of a long list is scrolled away |
+| 2026-12-13 | Remove the + from the tab list's header; the "+ New tab" row at the end of the list and Ctrl+T open new tabs (replaces keeping the header +) | The owner found the header + easy to miss next to the end row, so it only duplicated it |
+| 2026-12-13 | The tab search also searches the browsing history, below the open tabs: only once something is typed, one row per URL, not for pages already open, at most 8 rows with "Search all history…" for the rest. History rows get a clock icon, a dimmer title, the visit time and a "History:" screen reader label; tab rows keep their favicon and group bar with "Switch to tab" | One search box finds a page whether it is open or was open before, while switching to an open tab stays the first result. The owner wanted the two kinds clearly apart, so each differs by icon, text and spoken label, not only by section |
+| 2026-12-13 | "Open Termux at" Right / Bottom half (default Right). Bottom half uses `setLaunchBounds` over the bottom half of ws's window, only in freeform (DeX) windows; Right and phone split screen keep `FLAG_ACTIVITY_LAUNCH_ADJACENT` | The owner wanted Termux below ws on DeX. Apps cannot resize their own freeform window, so Termux overlaps ws's lower half rather than ws shrinking. Launch bounds on a phone could open a pop-up window instead of the split, and in split screen Android picks the side, so the setting only applies to DeX. Right keeps today's behaviour so nothing changes for the default |
+| 2026-12-13 | Past pages are found from the address bar instead (replaces the history section of the tab search): typing shows the typed address or search, then open tabs, then history pages, at most 8 rows, in a non-focusable popup under the bar. Tabs switch instead of opening twice; history pages ranked by prefix match, then visits weighted by age, then recency; looked up on the history thread | The owner wants the tab search to stay about open tabs and the address bar to be the one place to reach any page, like Chrome's omnibox. A non-focusable popup keeps typing and the soft keyboard in the bar; an age-weighted visit count is a simple frecency that needs no stored scores |
+| 2026-12-13 | Backup covers history, sessions, shortcuts, stars, user scripts and app settings in one JSON file (same `ws-settings` format, version 2), still through SAF; import picks sections and merges or replaces each (replaces 2026-11-10 "shortcuts and stars only") | The owner wanted everything movable to Drive. SAF reaches Drive with no API key or OAuth. One file with optional top-level sections keeps version 1 files readable and lets newer files skip unknown parts. Merge is the default where both sides can hold different items; settings and shortcuts are single values, so they replace |
+| 2026-12-14 | Backup files are written and read through backup-only DTOs with explicit mappers and enum spellings, older versions are upgraded by a chain of pure JSON migrations, and golden files pin v1 / v2 imports and today's export | The file outlives the app version that wrote it, so internal model changes must not reach it unnoticed. Additive changes need no bump because readers ignore unknown fields; breaking ones bump the version with a migration. Golden files make any format change a conscious fixture and version decision. No JSON Schema: the DTOs and fixtures already pin the shape without a dependency |
+| 2026-12-14 | Backups are validated strictly and imported all or nothing; files from a newer version are refused as a whole; any change to export bumps the single `version` (no `minReaderVersion`); version 1 support is dropped; golden files are frozen by hash and invalid files must be refused (replaces skipping unknown sections and dropping bad items) | The owner wants no regressions and no partial or silent imports. The feature is new, so there is nothing old to stay compatible with. Unknown fields are errors, so an additive change cannot be read safely by an older app anyway, which makes one version number the simplest airtight rule. Freezing golden files by hash turns any format change into a deliberate version bump |
+| 2026-12-14 | Settings, History and User scripts become native pages opened in a tab at `wsapp://settings` / `wsapp://history` / `wsapp://userscripts` (one constant, `InternalPage.PREFIX`), reused like Chrome's; the menu ⋮ keeps only page actions, sessions, a few toggles and links to the pages. Settings gets Ctrl+, | The owner found the nested menus too complex. A page has room for every setting, the shortcut table and backup at once. Native views without a WebView keep the pages out of reach of JavaScript, and refusing `wsapp://` before any WebView loads it keeps web pages from opening them. `ws://` was rejected because it reads as WebSocket. Ctrl+, is the usual settings key, though it is VS Code's on github.dev (like Ctrl+H) |
+| 2026-12-14 | Address bar suggestions show their kind only with a 20dp leading icon (search / arrow, browser tab, clock) and drop the visible "Switch to tab", "Search the web" and visit-time labels; open tabs show the tab icon instead of their favicon. The kind stays in the spoken label | The owner found the explanatory text hard to read; one icon per kind in a fixed slot is scanned faster, and a favicon could not tell an open tab from a history page anyway. Screen readers do not see the icons, so they keep the words |
+| 2026-12-20 | Show, don't tell: Material vector icons replace the toolbar characters (and show full screen and starred states), menu items and page action rows get an icon before their label, history and star rows show favicons, shortcuts are drawn as keycaps, and user script rows lose the "off" text the switch already shows. Labels stay next to icons in menus and rows; section headings, the mode pill help, toasts, dialogs and tips stay text | The owner asked for clearer, more compact UI that shows instead of explains, but not everywhere. Icons alone work only where they are well known (toolbar, with tooltips and screen reader labels); for rarer actions an unlabeled icon would be a guess, so the icon only speeds up scanning. Vector drawables look the same in every device font, unlike the characters |
 | 2026-12-25 | Each tab keeps the favicon its own page sent (`TabFavicon`, not saved); the per-host cache is only a fallback for tabs without one. A tab keeps its icon while navigating within a host until the new page sends one, and drops it on leaving the host | Reading every tab's icon from the per-host cache made one tab's new icon replace every other tab's on that host. Keeping the icon within a host avoids a letter-badge flash on each page load |
