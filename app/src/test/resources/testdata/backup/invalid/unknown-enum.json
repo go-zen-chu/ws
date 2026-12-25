@@ -1,0 +1,32 @@
+{
+  "format": "ws-settings",
+  "version": 3,
+  "exportedAt": 1,
+  "appVersion": "test",
+  "settings": {
+    "historyRetention": "DECADE",
+    "barPosition": "MIDDLE"
+  },
+  "keymap": {
+    "FUTURE_ACTION": [
+      "39:1"
+    ]
+  },
+  "sessions": {
+    "current": {
+      "name": null,
+      "active": 0,
+      "savedAt": 1,
+      "tabDisplay": "FUTURE",
+      "tabs": [],
+      "groups": [
+        {
+          "id": "g",
+          "name": "G",
+          "color": "magenta"
+        }
+      ]
+    },
+    "named": []
+  }
+}

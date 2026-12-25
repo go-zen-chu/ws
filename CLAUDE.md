@@ -26,3 +26,14 @@ Design, architecture, TODOs and the decision log are in [docs/PROJECT.md](docs/P
 - After your PR merges into `preview-release`, update that release PR's summary (`gh pr edit <N> --body-file …`): rewrite the text between `<!-- summary:start -->` and `<!-- summary:end -->` in English (like every PR body), 3–6 bullets covering the whole release so far (what users get, notable risks, what to check on a device). Leave the rest of the body alone; CI regenerates it
 - Fill in the PR template's "Device check" so it ends up in the release PR
 - If a "Sync main into preview-release" PR is left open, merge it with `gh pr merge <N> --merge`
+
+## Running shell commands
+
+Keep commands simple so they match the pre-approved patterns and do not stop for a permission prompt:
+
+- One command per Bash call: no long `&&` chains of `git add` / `git commit` / `git push` / `gh pr create`
+- No `cd` before git: run from the worktree root, or use `git -C <path>`
+- No shell variables, `$(…)` substitutions or heredocs in commands
+- Write commit messages and PR bodies to a file first (in the scratchpad), then pass them with `git commit -F <file>` and `gh pr create --body-file <file>` / `gh pr edit --body-file <file>`
+- Never force-push or delete branches
+- Plain `git add` / `git commit` / `git push` and `gh pr create` / `gh pr merge --auto` are pre-approved

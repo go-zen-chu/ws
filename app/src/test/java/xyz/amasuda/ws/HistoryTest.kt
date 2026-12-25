@@ -1,6 +1,7 @@
 package xyz.amasuda.ws
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -43,5 +44,16 @@ class HistoryTest {
     fun ifTheCurrentIndexIsOutOfRangeItShouldListNothing() {
         assertTrue(History.back(entries(3), current = -1).isEmpty())
         assertTrue(History.forward(entries(3), current = 3).isEmpty())
+    }
+
+    @Test
+    fun ifOnlyOnePageIsInThatDirectionItShouldOfferNoListBesidesPlainBackOrForward() {
+        assertFalse(History.offersList(History.back(entries(3), current = 0)))
+        assertFalse(History.offersList(History.back(entries(3), current = 1)))
+    }
+
+    @Test
+    fun ifTwoOrMorePagesAreInThatDirectionItShouldOfferAList() {
+        assertTrue(History.offersList(History.forward(entries(3), current = 0)))
     }
 }

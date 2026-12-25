@@ -5,11 +5,13 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.ActivityOptions
 import android.app.AlertDialog
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
@@ -21,6 +23,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
@@ -39,6 +42,8 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.text.format.DateFormat
+import android.text.format.DateUtils
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
@@ -61,6 +66,7 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
@@ -79,19 +85,27 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
+import android.widget.PopupWindow
 import android.widget.ProgressBar
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedDispatcher
 import java.io.File
 import java.net.URISyntaxException
 import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Collections
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.RejectedExecutionException
 import kotlin.math.abs
 
@@ -110,6 +124,8 @@ class MainActivity : Activity() {
     private lateinit var userScriptInstaller: UserScriptInstaller
     private lateinit var keyboardWatcher: KeyboardWatcher
     private lateinit var httpFetcher: HttpFetcher
+    private lateinit var historyIo: ScheduledExecutorService
+    private lateinit var historyStore: HistoryStore
 
     /** Network and file work for user scripts (installing, GM_xmlhttpRequest). */
     private val io: ExecutorService = Executors.newFixedThreadPool(IO_THREADS)
@@ -141,14 +157,29 @@ class MainActivity : Activity() {
     private val defaultUserAgent by lazy { WebSettings.getDefaultUserAgent(this) }
 
     private lateinit var tabList: LinearLayout
+
+    /** Holds the "New tab" row after the last tab; outside [tabList] so its children stay one per rendered row. */
+    private lateinit var tabListEnd: FrameLayout
     private lateinit var tabScroll: ScrollView
     private lateinit var dropIndicator: View
     private lateinit var dropLabel: TextView
     private lateinit var tabHeader: LinearLayout
     private lateinit var tabHeaderLabel: View
-    private lateinit var starButton: View
+    private lateinit var starButton: ImageView
+    private lateinit var fullscreenButton: ImageView
     private lateinit var address: EditText
+
+    /** The address bar's suggestions, shown under it while typing; [selectedSuggestion] is what Enter picks. */
+    private var omnibox: PopupWindow? = null
+    private lateinit var omniboxList: LinearLayout
+    private var suggestions = listOf<Suggestion>()
+    private var selectedSuggestion = 0
     private lateinit var progress: ProgressBar
+
+    /** The window's rows: [toolbar] and [progress] move above or below [body] (see [BarPosition]). */
+    private lateinit var root: LinearLayout
+    private lateinit var toolbar: View
+    private lateinit var body: View
     private lateinit var sidebar: View
     private lateinit var sidebarHandle: View
     private lateinit var sidebarHandleLine: View
@@ -159,6 +190,13 @@ class MainActivity : Activity() {
     private lateinit var webArea: FrameLayout
     private lateinit var home: View
     private lateinit var homeList: LinearLayout
+
+    /** Where the app's own pages ([InternalPage]) are drawn, over the web area like Home. */
+    private lateinit var pageScroll: ScrollView
+    private lateinit var pageList: LinearLayout
+
+    /** The Settings page's shortcut heading, which "Keyboard shortcuts" scrolls to. */
+    private var shortcutsHeading: View? = null
     private lateinit var pullIndicator: TextView
     private lateinit var modeIndicator: LinearLayout
     private lateinit var modeDot: View
@@ -174,6 +212,9 @@ class MainActivity : Activity() {
 
     /** When the user last pressed a key; link hints can only open tabs right after. */
     private var lastKeyPress = 0L
+
+    /** The sections picked for the export in progress, while the system file picker is open. */
+    private var exportSections: Set<BackupSection> = BackupSection.entries.toSet()
 
     /** Tooltips that show the current shortcut, refreshed when the keymap changes. */
     private val shortcutHints = mutableListOf<() -> Unit>()
@@ -193,6 +234,8 @@ class MainActivity : Activity() {
         faviconStore = FaviconStore(this)
         snapshotIo = Executors.newSingleThreadExecutor()
         snapshotStore = PageSnapshotStore(this, snapshotIo)
+        historyIo = Executors.newSingleThreadScheduledExecutor()
+        historyStore = HistoryStore(File(filesDir, HISTORY_FILE), historyIo, System::currentTimeMillis, historyRetention())
         keymap = keymapStore.load()
         val webViewUserAgent = defaultUserAgent
         httpFetcher = UrlConnectionFetcher(WebViewCookieJar()) { userAgent() ?: webViewUserAgent }
@@ -243,6 +286,7 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        historyStore.prune()
         tabs.forEach { it.webView?.onResume() }
     }
 
@@ -250,6 +294,7 @@ class MainActivity : Activity() {
         persist()
         saveSnapshot()
         CookieManager.getInstance().flush()
+        historyStore.flush()
         tabs.forEach { it.webView?.onPause() }
         super.onStop()
     }
@@ -259,6 +304,7 @@ class MainActivity : Activity() {
         tabs.forEach { destroyWebView(it) }
         io.shutdownNow()
         snapshotIo.shutdown()
+        historyIo.shutdown()
         super.onDestroy()
     }
 
@@ -279,7 +325,7 @@ class MainActivity : Activity() {
         if (requestCode == REQUEST_EXPORT_SETTINGS || requestCode == REQUEST_IMPORT_SETTINGS) {
             val uri = data?.data
             if (resultCode == RESULT_OK && uri != null) {
-                if (requestCode == REQUEST_EXPORT_SETTINGS) writeSettings(uri) else readSettings(uri)
+                if (requestCode == REQUEST_EXPORT_SETTINGS) writeBackup(uri, exportSections) else readBackup(uri)
             }
             return
         }
@@ -392,14 +438,8 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             addView(tabHeaderLabel, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             addView(
-                iconButton("", getString(R.string.search_tabs), ShortcutAction.SEARCH_TABS) { searchTabsDialog() }.apply {
-                    setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_search, 0, 0, 0)
-                },
+                iconButton(R.drawable.ic_search, getString(R.string.search_tabs), ShortcutAction.SEARCH_TABS) { searchTabsDialog() },
             )
-            addView(iconButton("+", getString(R.string.new_tab), ShortcutAction.NEW_TAB) {
-                closeSidebarIfCompact()
-                newTab()
-            })
         }
         tabList = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -422,9 +462,15 @@ class MainActivity : Activity() {
             }
         }
         tabScroll = ScrollView(this).apply {
+            id = R.id.tab_list
             isVerticalScrollBarEnabled = false
+            tabListEnd = FrameLayout(context)
             addView(FrameLayout(context).apply {
-                addView(tabList, MATCH_PARENT, WRAP_CONTENT)
+                addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(tabList, MATCH_PARENT, WRAP_CONTENT)
+                    addView(tabListEnd, MATCH_PARENT, WRAP_CONTENT)
+                }, MATCH_PARENT, WRAP_CONTENT)
                 addView(dropIndicator, FrameLayout.LayoutParams(MATCH_PARENT, dp(2)))
                 addView(dropLabel, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.END or Gravity.TOP).apply {
                     marginEnd = dp(8)
@@ -453,36 +499,49 @@ class MainActivity : Activity() {
             setOnEditorActionListener { _, actionId, event ->
                 val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
                 if (actionId == EditorInfo.IME_ACTION_GO || enter) {
-                    navigate(text.toString())
+                    val picked = suggestions.getOrNull(selectedSuggestion)?.takeIf { omnibox?.isShowing == true }
+                    if (picked != null) pickSuggestion(picked) else navigate(text.toString())
                     true
                 } else {
                     false
                 }
             }
+            setOnKeyListener { _, keyCode, event -> suggestionKey(keyCode, event) }
+            setOnFocusChangeListener { _, focused -> if (!focused) hideSuggestions() }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+
+                // Only typing shows suggestions; the bar is filled with the page's URL while it has no focus.
+                override fun afterTextChanged(s: Editable?) {
+                    if (hasFocus()) updateSuggestions()
+                }
+            })
         }
-        val toolbar = LinearLayout(this).apply {
+        omniboxList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(Palette.BG)
             setPadding(dp(4), dp(2), dp(4), dp(2))
-            addView(iconButton("☰", getString(R.string.sidebar), ShortcutAction.TOGGLE_SIDEBAR) { toggleSidebar() })
+            addView(iconButton(R.drawable.ic_menu, getString(R.string.sidebar), ShortcutAction.TOGGLE_SIDEBAR) { toggleSidebar() })
             addView(
-                iconButton("←", getString(R.string.back), ShortcutAction.BACK) { goBack() }
+                iconButton(R.drawable.ic_back, getString(R.string.back), ShortcutAction.BACK) { goBack() }
                     .also { onHold(it) { anchor -> historyMenu(anchor, back = true) }; wideOnly += it },
             )
             addView(
-                iconButton("→", getString(R.string.forward), ShortcutAction.FORWARD) { goForward() }
+                iconButton(R.drawable.ic_forward, getString(R.string.forward), ShortcutAction.FORWARD) { goForward() }
                     .also { onHold(it) { anchor -> historyMenu(anchor, back = false) }; wideOnly += it },
             )
-            addView(iconButton("⟳", getString(R.string.reload), ShortcutAction.RELOAD) { reload() })
+            addView(iconButton(R.drawable.ic_refresh, getString(R.string.reload), ShortcutAction.RELOAD) { reload() })
             addView(address, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            addView(iconButton("★", getString(R.string.stars_menu), ShortcutAction.SHOW_STARS) { showStarMenu(it) }.also { starButton = it })
+            addView(iconButton(R.drawable.ic_star_border, getString(R.string.stars_menu), ShortcutAction.SHOW_STARS) { showStarMenu(it) }.also { starButton = it })
             addView(
-                iconButton("⛶", getString(R.string.fullscreen), ShortcutAction.TOGGLE_FULLSCREEN) { setFullscreen(!fullscreen) }
-                    .also { wideOnly += it },
+                iconButton(R.drawable.ic_fullscreen, getString(R.string.fullscreen), ShortcutAction.TOGGLE_FULLSCREEN) { setFullscreen(!fullscreen) }
+                    .also { fullscreenButton = it; wideOnly += it },
             )
-            addView(iconButton(">_", "Termux", ShortcutAction.OPEN_TERMUX) { openTermux() })
-            addView(iconButton("⋮", getString(R.string.menu)) { showMenu(it) })
+            addView(iconButton(R.drawable.ic_terminal, "Termux", ShortcutAction.OPEN_TERMUX) { openTermux() })
+            addView(iconButton(R.drawable.ic_more, getString(R.string.menu)) { showMenu(it) })
         }
 
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -494,13 +553,18 @@ class MainActivity : Activity() {
         sidebarGrip = View(this).apply {
             background = GradientDrawable().apply { cornerRadius = dp(2).toFloat() }
         }
-        // Drag the right edge to resize; the wide strip is the touch target, the line and the grip are what show.
+        // Drag the right edge to resize; the strip around the edge (see SidebarEdge) is the touch target, the line
+        // and the grip are what show. It sits over both the sidebar and the page, so it is a sibling of the sidebar.
         sidebarHandle = FrameLayout(this).apply {
             contentDescription = getString(R.string.sidebar_width)
             tooltipText = getString(R.string.sidebar_width_hint)
             pointerIcon = PointerIcon.getSystemIcon(context, PointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW)
-            addView(sidebarHandleLine, FrameLayout.LayoutParams(dp(1), MATCH_PARENT, Gravity.END))
-            addView(sidebarGrip, FrameLayout.LayoutParams(dp(SIDEBAR_GRIP_WIDTH_DP), dp(SIDEBAR_GRIP_HEIGHT_DP), Gravity.CENTER))
+            // Above the sidebar's elevation, which would otherwise draw over it and take its touches.
+            elevation = dp(SIDEBAR_ELEVATION_DP + 1).toFloat()
+            addView(sidebarHandleLine, FrameLayout.LayoutParams(dp(1), MATCH_PARENT, Gravity.START))
+            addView(sidebarGrip, FrameLayout.LayoutParams(dp(SIDEBAR_GRIP_WIDTH_DP), dp(SIDEBAR_GRIP_HEIGHT_DP), Gravity.START or Gravity.CENTER_VERTICAL).apply {
+                marginStart = dp(SidebarEdge.INSIDE_DP / 2) - dp(SIDEBAR_GRIP_WIDTH_DP) / 2
+            })
             val resizer = SidebarResizer()
             setOnTouchListener(resizer)
             setOnHoverListener { _, e -> resizer.hover(e) }
@@ -519,15 +583,14 @@ class MainActivity : Activity() {
         sidebar = FrameLayout(this).apply {
             id = R.id.sidebar
             setBackgroundColor(Palette.PANEL)
-            elevation = dp(8).toFloat()
+            elevation = dp(SIDEBAR_ELEVATION_DP).toFloat()
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(tabHeader, MATCH_PARENT, WRAP_CONTENT)
                 addView(tabScroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             }, MATCH_PARENT, MATCH_PARENT)
-            addView(sidebarHandle, FrameLayout.LayoutParams(dp(SIDEBAR_HANDLE_DP), MATCH_PARENT, Gravity.END))
             addView(sidebarWidthLabel, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).apply {
-                marginEnd = dp(SIDEBAR_HANDLE_DP)
+                marginEnd = dp(SidebarEdge.INSIDE_DP)
             })
         }
         showSidebarResize(SidebarResizeLook.IDLE)
@@ -548,6 +611,14 @@ class MainActivity : Activity() {
         home = ScrollView(this).apply {
             setBackgroundColor(Palette.BG)
             addView(homeList)
+        }
+        pageList = MaxWidthLayout(this, dp(PAGE_MAX_WIDTH_DP)).apply { orientation = LinearLayout.VERTICAL }
+        pageScroll = ScrollView(this).apply {
+            setBackgroundColor(Palette.BG)
+            visibility = View.GONE
+            addView(FrameLayout(context).apply {
+                addView(pageList, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER_HORIZONTAL))
+            })
         }
         pullIndicator = TextView(this).apply {
             text = "⟳"
@@ -599,6 +670,7 @@ class MainActivity : Activity() {
         content = FrameLayout(this).apply {
             addView(webArea, MATCH_PARENT, MATCH_PARENT)
             addView(home, MATCH_PARENT, MATCH_PARENT)
+            addView(pageScroll, MATCH_PARENT, MATCH_PARENT)
             addView(
                 pullIndicator,
                 FrameLayout.LayoutParams(dp(PULL_INDICATOR_DP), dp(PULL_INDICATOR_DP), Gravity.TOP or Gravity.CENTER_HORIZONTAL),
@@ -608,19 +680,21 @@ class MainActivity : Activity() {
             })
         }
         // The sidebar sits on top of the content; on wide windows the content is inset next to it.
-        val body = FrameLayout(this).apply {
+        body = FrameLayout(this).apply {
             addView(content, MATCH_PARENT, MATCH_PARENT)
             addView(scrim, MATCH_PARENT, MATCH_PARENT)
             addView(sidebar, FrameLayout.LayoutParams(dp(SidebarWidth.DEFAULT_DP), MATCH_PARENT, Gravity.START))
+            addView(sidebarHandle, FrameLayout.LayoutParams(0, MATCH_PARENT, Gravity.START))
         }
 
-        val root = LinearLayout(this).apply {
+        root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Palette.BG)
-            addView(toolbar, MATCH_PARENT, WRAP_CONTENT)
-            addView(progress, LinearLayout.LayoutParams(MATCH_PARENT, dp(3)))
             addView(body, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         }
+        toolbar.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+        progress.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, dp(3))
+        placeBar(barPosition())
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             // Draw edge-to-edge on every version and pad for system bars and the keyboard ourselves.
             @Suppress("DEPRECATION") // Edge-to-edge is already the default from Android 15.
@@ -636,20 +710,17 @@ class MainActivity : Activity() {
         return root
     }
 
+    /** A 48dp button showing a vector [icon]; its label (with the shortcut) is the tooltip and what screen readers say. */
     private fun iconButton(
-        glyph: String,
+        icon: Int,
         hint: String,
         action: ShortcutAction? = null,
         onClick: (View) -> Unit,
-    ) = TextView(this).apply {
-        text = glyph
-        textSize = 20f
-        typeface = Typeface.MONOSPACE
-        setTextColor(Palette.TEXT)
-        gravity = Gravity.CENTER
-        minWidth = dp(TOUCH_TARGET_DP)
-        minHeight = dp(TOUCH_TARGET_DP)
-        setPadding(dp(8), 0, dp(8), 0)
+    ) = ImageView(this).apply {
+        setImageResource(icon)
+        scaleType = ImageView.ScaleType.CENTER
+        minimumWidth = dp(TOUCH_TARGET_DP)
+        minimumHeight = dp(TOUCH_TARGET_DP)
         val update = {
             val text = withShortcut(hint, action)
             contentDescription = text
@@ -691,34 +762,48 @@ class MainActivity : Activity() {
         isAccessibilityHeading = true
     }
 
+    /**
+     * A tappable row of a title and an optional subtitle, with an optional [icon] at its start. [titleColor] dims rows
+     * that are not the main results, and [description] replaces what a screen reader says for the row.
+     */
     private fun listRow(
         title: String,
         subtitle: String?,
         onClick: () -> Unit,
         onLongClick: (() -> Unit)? = null,
         highlighted: Boolean = false,
+        icon: View? = null,
+        titleColor: Int = Palette.TEXT,
+        description: String? = null,
     ): View = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
+        orientation = if (icon == null) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         minimumHeight = dp(TOUCH_TARGET_DP)
         setPadding(dp(10), dp(7), dp(10), dp(7))
         background = if (highlighted) ColorDrawable(Palette.SELECTED) else rippleBackground()
-        addView(TextView(context).apply {
-            text = title
+        val text = if (icon == null) this else LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        if (icon != null) {
+            icon.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            addView(icon)
+            addView(text, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(10) })
+        }
+        text.addView(TextView(context).apply {
+            this.text = title
             textSize = 14f
-            setTextColor(Palette.TEXT)
+            setTextColor(titleColor)
             setSingleLine()
             ellipsize = TextUtils.TruncateAt.END
         })
         if (subtitle != null) {
-            addView(TextView(context).apply {
-                text = subtitle
+            text.addView(TextView(context).apply {
+                this.text = subtitle
                 textSize = 11f
                 setTextColor(Palette.MUTED)
                 setSingleLine()
                 ellipsize = TextUtils.TruncateAt.END
             })
         }
+        if (description != null) contentDescription = description
         setOnClickListener { onClick() }
         if (onLongClick != null) {
             // Long-press on touch, right-click with a mouse on DeX.
@@ -737,6 +822,8 @@ class MainActivity : Activity() {
                 is TabRow.Tab -> tabList.addView(swipeToClose(tabRow(tabs[row.index], row.index), tabs[row.index]))
             }
         }
+        tabListEnd.removeAllViews()
+        tabListEnd.addView(newTabRow())
         // While a tab or group is dragged the list follows the finger instead of the active tab.
         if (dragTab != null || dragGroup != null) return
         tabScroll.post { tabList.getChildAt(TabGroups.rowShowing(renderedRows, activeIndex))?.let { scrollTabIntoView(it) } }
@@ -750,14 +837,13 @@ class MainActivity : Activity() {
         val iconOnly = tabDisplay == TabDisplay.ICON
         val selected = index == activeIndex
         val showIcon = tab.pinned || tabDisplay != TabDisplay.TITLE
-        // The icon rail is too narrow for a close button; Ctrl+W and the tab menu still close tabs.
-        val showClose = !tab.pinned && !iconOnly
+        // Rows have no close button: tabs close by swiping left, Ctrl+W, the tab menu or the screen reader's "Close tab" action.
         val lastPinned = tab.pinned && tabs.getOrNull(index + 1)?.pinned != true
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = if (iconOnly) Gravity.CENTER else Gravity.CENTER_VERTICAL
-            minimumHeight = dp(TOUCH_TARGET_DP)
-            setPadding(dp(if (iconOnly) 0 else 8), 0, dp(if (showClose) 0 else 8), 0)
+            minimumHeight = dp(tabRowDp())
+            setPadding(dp(if (iconOnly) 0 else 8), 0, dp(if (iconOnly) 0 else 8), 0)
             val base = GradientDrawable().apply {
                 cornerRadius = dp(4).toFloat()
                 setColor(if (selected) Palette.SELECTED else Palette.PANEL)
@@ -766,6 +852,7 @@ class MainActivity : Activity() {
             alpha = if (tab === dragTab) DRAGGED_TAB_ALPHA else 1f
             contentDescription = tab.label(home)
             tooltipText = tab.details(home)
+            accessibilityDelegate = closeTabAction(tab)
             if (showIcon) addView(tabIcon(tab))
             if (!iconOnly) {
                 addView(TextView(context).apply {
@@ -777,19 +864,6 @@ class MainActivity : Activity() {
                     if (showIcon) setPadding(dp(8), 0, 0, 0)
                 }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             }
-            if (showClose) {
-                addView(TextView(context).apply {
-                    text = "×"
-                    textSize = 15f
-                    gravity = Gravity.CENTER
-                    setTextColor(Palette.MUTED)
-                    minWidth = dp(TOUCH_TARGET_DP)
-                    minHeight = dp(TOUCH_TARGET_DP)
-                    contentDescription = getString(R.string.close_tab_named, tab.label(home))
-                    tooltipText = withShortcut(getString(R.string.close), ShortcutAction.CLOSE_TAB)
-                    setOnClickListener { closeTab(tabs.indexOf(tab)) }
-                })
-            }
             setOnClickListener { selectTab(tabs.indexOf(tab)) }
             setOnLongClickListener { startTabDrag(it, tab) }
             setOnContextClickListener { tabMenu(it, tab); true }
@@ -798,6 +872,59 @@ class MainActivity : Activity() {
                 if (tab.group != null && !iconOnly) marginStart = dp(GROUP_INDENT_DP)
                 bottomMargin = dp(if (lastPinned) PINNED_GAP_DP else 1)
             }
+        }
+    }
+
+    /**
+     * The row after the last tab that opens a new tab (the list's only + button; Ctrl+T does the same). It looks like
+     * a tab row but cannot be dragged or swiped; a tab dropped on it lands at the end of the list.
+     */
+    private fun newTabRow(): View {
+        val iconOnly = tabDisplay == TabDisplay.ICON
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = if (iconOnly) Gravity.CENTER else Gravity.CENTER_VERTICAL
+            minimumHeight = dp(tabRowDp())
+            setPadding(dp(if (iconOnly) 0 else 8), 0, dp(if (iconOnly) 0 else 8), 0)
+            background = rippleBackground()
+            contentDescription = withShortcut(getString(R.string.new_tab), ShortcutAction.NEW_TAB)
+            tooltipText = contentDescription
+            addView(TextView(context).apply {
+                text = "+"
+                textSize = 14f
+                gravity = Gravity.CENTER
+                setTextColor(Palette.MUTED)
+                minWidth = dp(TAB_ICON_DP)
+                minHeight = dp(TAB_ICON_DP)
+            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+            if (!iconOnly) {
+                addView(TextView(context).apply {
+                    text = getString(R.string.new_tab)
+                    textSize = 13f
+                    setSingleLine()
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextColor(Palette.MUTED)
+                    setPadding(dp(8), 0, 0, 0)
+                }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            }
+            setOnClickListener {
+                closeSidebarIfCompact()
+                newTab()
+            }
+        }
+    }
+
+    /** Offers screen readers a "Close tab" action on a tab row, since swiping and × are not reachable that way. */
+    private fun closeTabAction(tab: BrowserTab) = object : View.AccessibilityDelegate() {
+        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(host, info)
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.action_close_tab, getString(R.string.action_close_tab)))
+        }
+
+        override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean {
+            if (action != R.id.action_close_tab) return super.performAccessibilityAction(host, action, args)
+            closeTab(tabs.indexOf(tab))
+            return true
         }
     }
 
@@ -901,7 +1028,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = if (iconOnly) Gravity.CENTER else Gravity.CENTER_VERTICAL
             // The whole header toggles the group, so its height is the chevron's touch target.
-            minimumHeight = dp(GROUP_HEADER_MIN_DP)
+            minimumHeight = dp(tabRowDp())
             setPadding(dp(if (iconOnly) 0 else 4), 0, dp(if (iconOnly) 0 else 8), 0)
             val chevron = dp(if (iconOnly) GROUP_CHEVRON_RAIL_DP else GROUP_CHEVRON_DP)
             addView(ImageView(context).apply {
@@ -936,7 +1063,7 @@ class MainActivity : Activity() {
             alpha = if (group.id == dragGroup) DRAGGED_TAB_ALPHA else 1f
             setOnLongClickListener { startGroupDrag(it, group.id) }
             setOnContextClickListener { groupMenu(it, group.id); true }
-            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) }
+            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(if (compact) 4 else 2) }
         }
     }
 
@@ -987,14 +1114,20 @@ class MainActivity : Activity() {
         val iconOnly = tabDisplay == TabDisplay.ICON
         tabHeader.orientation = if (iconOnly) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
         tabHeaderLabel.visibility = if (iconOnly) View.GONE else View.VISIBLE
-        sidebarHandle.visibility = if (iconOnly) View.GONE else View.VISIBLE
+        sidebarHandle.visibility = if (iconOnly || sidebar.visibility != View.VISIBLE) View.GONE else View.VISIBLE
         // The rail is exactly one touch target wide, so its rows take the full width.
-        tabList.setPadding(dp(if (iconOnly) 0 else 4), 0, dp(if (iconOnly) 0 else 4), dp(12))
+        tabList.setPadding(dp(if (iconOnly) 0 else 4), 0, dp(if (iconOnly) 0 else 4), 0)
+        tabListEnd.setPadding(dp(if (iconOnly) 0 else 4), 0, dp(if (iconOnly) 0 else 4), dp(12))
     }
 
     /** The tab's favicon, or a letter badge until the page has sent one. */
     private fun tabIcon(tab: BrowserTab): View {
-        val icon = faviconStore.load(tab.url)
+        tab.page?.let { return rowIcon(it.iconRes) }
+        return siteIcon(tab.url, tab.title, tab.favicon.shown(tab.url, faviconStore))
+    }
+
+    /** A page's favicon, or its site's first letter (⌂ for no page) until the site has sent one. */
+    private fun siteIcon(url: String, title: String, icon: Bitmap? = faviconStore.load(url)): View {
         if (icon != null) {
             return ImageView(this).apply {
                 setImageBitmap(icon)
@@ -1003,7 +1136,7 @@ class MainActivity : Activity() {
         }
         // The letter may grow with the font scale, so the badge only has a minimum size.
         return TextView(this).apply {
-            text = if (tab.url.isBlank()) "⌂" else Favicons.fallbackLetter(tab.url, tab.title)
+            text = if (url.isBlank()) "⌂" else Favicons.fallbackLetter(url, title)
             textSize = 10f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
@@ -1246,6 +1379,9 @@ class MainActivity : Activity() {
     private fun groupMenu(anchor: View, groupId: String) {
         val group = groups.firstOrNull { it.id == groupId } ?: return
         val popup = PopupMenu(this, anchor)
+        popup.setForceShowIcon(true)
+        popup.menu.add(getString(R.string.group_new_tab)).setIcon(R.drawable.ic_add)
+            .setOnMenuItemClickListener { newTabInGroup(groupId); true }
         popup.menu.add(getString(R.string.rename_group)).setOnMenuItemClickListener { renameGroupDialog(groupId); true }
         popup.menu.add(getString(if (group.collapsed) R.string.expand_group else R.string.collapse_group))
             .setOnMenuItemClickListener { setGroupCollapsed(groupId, !group.collapsed); true }
@@ -1274,6 +1410,13 @@ class MainActivity : Activity() {
             true
         }
         popup.show()
+    }
+
+    /** Opens a blank tab at the end of the group and shows it, expanding the group so the tab is visible. */
+    private fun newTabInGroup(groupId: String) {
+        val index = TabGroups.newTabIndex(tabs.map { it.slot() }, groupId) ?: return
+        groups = groups.map { if (it.id == groupId) it.copy(collapsed = false) else it }
+        newTab(index = index, group = groupId)
     }
 
     /** Applies a new tab arrangement from [TabGroups], dropping groups left without tabs. */
@@ -1379,7 +1522,7 @@ class MainActivity : Activity() {
         })
         homeList.addView(sectionLabel(getString(R.string.section_stars)))
         starStore.load().forEach { star ->
-            homeList.addView(listRow(star.name, starSubtitle(star), { openStar(star) }, { starActions(star) }))
+            homeList.addView(listRow(star.name, starSubtitle(star), { openStar(star) }, { starActions(star) }, icon = siteIcon(star.url, star.name)))
         }
         val named = sessionStore.listNamed().filter { it.name != sessionName }
         if (named.isNotEmpty()) {
@@ -1389,6 +1532,7 @@ class MainActivity : Activity() {
                     session.name.orEmpty(),
                     "${tabCount(session.tabs.size)} · ${formatTime(session.savedAt)}",
                     { switchSession(session) },
+                    icon = kindIcon(R.drawable.ic_layers),
                 ))
             }
         }
@@ -1401,7 +1545,9 @@ class MainActivity : Activity() {
     }
 
     private fun refreshLists() {
+        updateStarButton()
         if (home.visibility == View.VISIBLE) renderHome()
+        refreshPage()
     }
 
     private fun starSubtitle(star: Star): String {
@@ -1469,6 +1615,7 @@ class MainActivity : Activity() {
         persist()
     }
 
+    /** Finds open tabs by title or URL. */
     private fun searchTabsDialog() {
         val home = getString(R.string.home)
         val input = dialogInput(getString(R.string.search_tabs_hint), "").apply { imeOptions = EditorInfo.IME_ACTION_GO }
@@ -1493,10 +1640,7 @@ class MainActivity : Activity() {
                     setPadding(dp(10), dp(12), dp(10), dp(12))
                 })
             }
-            found.forEach { i ->
-                val tab = tabs[i]
-                results.addView(listRow(tab.label(home), tab.url.ifBlank { null }, { open(i) }, highlighted = i == activeIndex))
-            }
+            found.forEach { i -> results.addView(tabSuggestionRow(tabs[i], highlighted = i == activeIndex) { open(i) }) }
         }
         input.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -1514,6 +1658,295 @@ class MainActivity : Activity() {
         input.requestFocus()
     }
 
+    // ---- Browsing history ---------------------------------------------------------------
+
+    private fun historyRetention(): HistoryRetention = HistoryRetention.decode(prefs.getString(KEY_HISTORY_RETENTION, null))
+
+    /**
+     * The History page: the visited pages by day, newest first, with a search box and Clear history. Picking a page
+     * opens it in this tab, like Chrome's history.
+     */
+    private fun renderHistoryPage(list: LinearLayout) {
+        val input = pageInput(getString(R.string.search_history_hint))
+        val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        var visits: List<Visit>? = null
+        list.addView(input)
+        list.addView(listRow(getString(R.string.clear_history), null, { clearHistoryDialog() }, icon = kindIcon(R.drawable.ic_trash)))
+        list.addView(results)
+        fun render() {
+            results.removeAllViews()
+            val all = visits ?: return
+            val query = input.text.toString()
+            val found = BrowsingHistory.search(all, query)
+            if (found.isEmpty()) results.addView(pageNote(getString(if (query.isBlank()) R.string.no_history else R.string.no_matching_history)))
+            val zone = ZoneId.systemDefault()
+            BrowsingHistory.byDay(found.take(HISTORY_SHOWN), zone).forEach { (day, dayVisits) ->
+                results.addView(sectionLabel(dayLabel(day, zone)))
+                dayVisits.forEach { visit ->
+                    val subtitle = "${DateFormat.getTimeFormat(this).format(Date(visit.time))} · ${visit.url}"
+                    results.addView(listRow(visit.label(), subtitle, { openVisit(visit, newTab = false) }, {
+                        visitActions(visit) {
+                            visits = visits?.filter { it.id != visit.id }
+                            render()
+                        }
+                    }, icon = siteIcon(visit.url, visit.title)))
+                }
+            }
+            if (found.size > HISTORY_SHOWN) results.addView(pageNote(getString(R.string.history_more, found.size - HISTORY_SHOWN)))
+        }
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) = render()
+        })
+        historyStore.load { loaded ->
+            mainExecutor.execute {
+                // The page may have been left or drawn again meanwhile.
+                if (!input.isAttachedToWindow) return@execute
+                visits = loaded
+                render()
+            }
+        }
+    }
+
+    /** Open, open in a new tab, copy or delete a visit; [onDelete] runs after deleting. */
+    private fun visitActions(visit: Visit, onDelete: () -> Unit) {
+        val actions = arrayOf(getString(R.string.open), getString(R.string.open_in_new_tab), getString(R.string.copy_link), getString(R.string.delete))
+        AlertDialog.Builder(this)
+            .setTitle(visit.label())
+            .setItems(actions) { _, which ->
+                when (which) {
+                    0, 1 -> openVisit(visit, newTab = which == 1)
+                    2 -> copyToClipboard(visit.url)
+                    3 -> {
+                        historyStore.delete(visit.id)
+                        onDelete()
+                    }
+                }
+            }
+            .show()
+    }
+
+    /** When a visit was made: "Today 14:05", "Yesterday 09:30" or the date and time. */
+    private fun visitTime(time: Long): String {
+        val zone = ZoneId.systemDefault()
+        val day = Instant.ofEpochMilli(time).atZone(zone).toLocalDate()
+        return "${dayLabel(day, zone)} ${DateFormat.getTimeFormat(this).format(Date(time))}"
+    }
+
+    /** A favicon-sized icon, e.g. an app page's in its tab row. */
+    private fun rowIcon(drawable: Int): View = ImageView(this).apply {
+        setImageResource(drawable)
+        layoutParams = LinearLayout.LayoutParams(dp(TAB_ICON_DP), dp(TAB_ICON_DP))
+    }
+
+    /** A 20dp icon at the start of a row that shows what it is or does (a suggestion's kind, a page action); larger than a favicon so it reads at a glance. */
+    private fun kindIcon(drawable: Int): View = ImageView(this).apply {
+        setImageResource(drawable)
+        layoutParams = LinearLayout.LayoutParams(dp(KIND_ICON_DP), dp(KIND_ICON_DP))
+    }
+
+    // ---- Address bar suggestions ----------------------------------------------------------
+
+    /** Looks up suggestions for what is typed in the address bar off the main thread, then shows them. */
+    private fun updateSuggestions() {
+        val input = address.text.toString()
+        if (input.isBlank()) return hideSuggestions()
+        val states = tabs.map { it.state() }
+        val active = activeIndex
+        historyStore.load { history ->
+            val found = Omnibox.suggest(input, states, active, history, System.currentTimeMillis())
+            mainExecutor.execute {
+                // Typing went on (or the bar was left) meanwhile: a newer lookup is on its way, or none is wanted.
+                if (address.hasFocus() && address.text.toString() == input) showSuggestions(found)
+            }
+        }
+    }
+
+    private fun showSuggestions(found: List<Suggestion>) {
+        if (found.isEmpty()) return hideSuggestions()
+        suggestions = found
+        selectedSuggestion = 0
+        renderSuggestions()
+        val width = maxOf(address.width, dp(OMNIBOX_MIN_WIDTH_DP)).coerceAtMost(window.decorView.width - dp(16))
+        val popup = omnibox ?: PopupWindow(ScrollView(this).apply { addView(omniboxList) }, width, WRAP_CONTENT, false).apply {
+            // Not focusable, so the address bar keeps the focus and the keyboard while the list is shown.
+            inputMethodMode = PopupWindow.INPUT_METHOD_NEEDED
+            isOutsideTouchable = true
+            setBackgroundDrawable(ColorDrawable(Palette.PANEL))
+            elevation = dp(SIDEBAR_ELEVATION_DP).toFloat()
+        }.also { omnibox = it }
+        val place = suggestionPlacement(width)
+        if (popup.isShowing) return popup.update(address, 0, place.yOffset, width, place.height)
+        // Wrapping when the list fits lets its text grow with the font size; a fixed height only when it must scroll.
+        popup.height = if (place.height < omniboxList.measuredHeight) place.height else WRAP_CONTENT
+        popup.showAsDropDown(address, 0, place.yOffset)
+    }
+
+    /** Fits the suggestion list, [width] wide, between the address bar and the far edge of the window's content area. */
+    private fun suggestionPlacement(width: Int): DropdownPlacement {
+        omniboxList.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        val anchor = IntArray(2).also { address.getLocationInWindow(it) }
+        val area = IntArray(2).also { root.getLocationInWindow(it) }
+        return barPosition().suggestionPlacement(
+            anchorTop = anchor[1],
+            anchorBottom = anchor[1] + address.height,
+            areaTop = area[1] + root.paddingTop,
+            areaBottom = area[1] + root.height - root.paddingBottom,
+            contentHeight = omniboxList.measuredHeight,
+        )
+    }
+
+    private fun hideSuggestions() {
+        suggestions = emptyList()
+        omnibox?.dismiss()
+    }
+
+    private fun renderSuggestions() {
+        omniboxList.removeAllViews()
+        val typed = address.text.toString().trim()
+        suggestions.forEachIndexed { i, suggestion ->
+            val highlighted = i == selectedSuggestion
+            val pick = { pickSuggestion(suggestion) }
+            // The leading icon alone tells the kind of row (search / address, open tab, history); screen readers get it in words.
+            omniboxList.addView(when (suggestion) {
+                is Suggestion.Go -> listRow(
+                    typed,
+                    null,
+                    pick,
+                    highlighted = highlighted,
+                    icon = kindIcon(if (suggestion.search) R.drawable.ic_search else R.drawable.ic_go),
+                    description = getString(if (suggestion.search) R.string.omnibox_search else R.string.omnibox_go, typed),
+                )
+                is Suggestion.OpenTab -> {
+                    val tab = tabs[suggestion.index]
+                    val home = getString(R.string.home)
+                    listRow(
+                        tab.label(home),
+                        tab.url,
+                        pick,
+                        highlighted = highlighted,
+                        icon = kindIcon(R.drawable.ic_tab),
+                        description = getString(R.string.open_tab_description, tab.details(home).replace("\n", ", ")),
+                    ).also { row -> groups.firstOrNull { it.id == tab.group }?.color?.let { row.background = groupAccent(row.background, it) } }
+                }
+                is Suggestion.Page -> {
+                    val title = suggestion.title.ifBlank { suggestion.url }
+                    listRow(
+                        title,
+                        suggestion.url,
+                        pick,
+                        highlighted = highlighted,
+                        icon = kindIcon(R.drawable.ic_history),
+                        description = getString(R.string.history_visit_description, title, visitTime(suggestion.lastVisit), suggestion.url),
+                    )
+                }
+            })
+        }
+    }
+
+    /** An open tab as a search result: its favicon, group color and "Switch to tab", read out as "Open tab: …". */
+    private fun tabSuggestionRow(tab: BrowserTab, highlighted: Boolean, onClick: () -> Unit): View {
+        val home = getString(R.string.home)
+        val row = listRow(
+            tab.label(home),
+            listOf(getString(R.string.switch_to_tab), tab.url).filter { it.isNotBlank() }.joinToString(" · "),
+            onClick,
+            highlighted = highlighted,
+            icon = tabIcon(tab),
+            description = getString(R.string.open_tab_description, tab.details(home).replace("\n", ", ")),
+        )
+        groups.firstOrNull { it.id == tab.group }?.color?.let { row.background = groupAccent(row.background, it) }
+        return row
+    }
+
+    /** Arrow keys, Tab and Esc work the list while it is shown; Enter picks through the editor action. */
+    private fun suggestionKey(keyCode: Int, event: KeyEvent): Boolean {
+        if (omnibox?.isShowing != true || suggestions.isEmpty() || event.action != KeyEvent.ACTION_DOWN) return false
+        val step = when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_DOWN -> 1
+            KeyEvent.KEYCODE_DPAD_UP -> -1
+            KeyEvent.KEYCODE_TAB -> if (event.isShiftPressed) -1 else 1
+            KeyEvent.KEYCODE_ESCAPE -> {
+                hideSuggestions()
+                return true
+            }
+            else -> return false
+        }
+        selectedSuggestion = (selectedSuggestion + step).mod(suggestions.size)
+        renderSuggestions()
+        return true
+    }
+
+    /** Opens what was typed, switches to an open tab (never opening it twice) or loads a history page here. */
+    private fun pickSuggestion(suggestion: Suggestion) {
+        val typed = address.text.toString()
+        hideSuggestions()
+        when (suggestion) {
+            is Suggestion.Go -> navigate(typed)
+            is Suggestion.Page -> navigate(suggestion.url)
+            is Suggestion.OpenTab -> {
+                val index = tabs.indexOfFirst { it.url == suggestion.url }
+                if (index < 0) return navigate(suggestion.url)
+                hideKeyboard()
+                selectTab(index)
+            }
+        }
+    }
+
+    private fun openVisit(visit: Visit, newTab: Boolean) {
+        val current = activeTab
+        if (newTab || current == null) newTab(visit.url, visit.title, activeIndex + 1) else load(current, visit.url)
+    }
+
+    /** "Today", "Yesterday" or the date, for a day's heading in the history. */
+    private fun dayLabel(day: LocalDate, zone: ZoneId): String {
+        val today = LocalDate.now(zone)
+        return when (day) {
+            today -> getString(R.string.today)
+            today.minusDays(1) -> getString(R.string.yesterday)
+            else -> DateUtils.formatDateTime(
+                this,
+                day.atStartOfDay(zone).toInstant().toEpochMilli(),
+                DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_SHOW_YEAR,
+            )
+        }
+    }
+
+    private fun retentionLabel(retention: HistoryRetention): String =
+        retention.days?.let { resources.getQuantityString(R.plurals.history_days, it, it) } ?: getString(R.string.history_forever)
+
+    /** Sets how long the history is kept; a shorter period deletes the older visits right away. */
+    private fun setHistoryRetention(retention: HistoryRetention) {
+        prefs.edit().putString(KEY_HISTORY_RETENTION, retention.name).apply()
+        historyStore.retention = retention
+        historyStore.prune()
+    }
+
+    /** Deletes the last hour, the last day or all of the history, then redraws the History page if it is shown. */
+    private fun clearHistoryDialog() {
+        val ranges = listOf(R.string.clear_last_hour to HOUR_MS, R.string.clear_last_day to 24 * HOUR_MS, R.string.clear_all_time to null)
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.clear_history))
+            .setItems(ranges.map { getString(it.first) }.toTypedArray()) { _, which ->
+                val span = ranges[which].second
+                if (span == null) {
+                    confirm(getString(R.string.clear_all_history_confirm)) {
+                        historyStore.clearSince(0)
+                        refreshPage()
+                    }
+                } else {
+                    historyStore.clearSince(System.currentTimeMillis() - span)
+                    refreshPage()
+                }
+            }
+            .setNegativeButton(getString(R.string.cancel), null)
+            .show()
+    }
+
     /** Switches to a tab picked from the tab list; on a phone the drawer gets out of the way. */
     private fun selectTab(index: Int) {
         closeSidebarIfCompact()
@@ -1524,7 +1957,8 @@ class MainActivity : Activity() {
         if (tabs.isEmpty()) tabs.add(BrowserTab())
         activeIndex = index.coerceIn(0, tabs.lastIndex)
         val tab = tabs[activeIndex]
-        if (tab.webView == null && tab.url.isNotBlank()) {
+        val page = tab.page
+        if (tab.webView == null && tab.url.isNotBlank() && page == null && !InternalPage.isInternal(tab.url)) {
             attachWebView(tab).loadUrl(tab.url)
             coverWithSnapshot(tab)
         }
@@ -1534,7 +1968,12 @@ class MainActivity : Activity() {
             it.snapshot?.visibility = visibility
         }
         home.visibility = if (tab.isHome) View.VISIBLE else View.GONE
-        if (tab.isHome) renderHome() else tab.webView?.requestFocus()
+        pageScroll.visibility = if (page != null) View.VISIBLE else View.GONE
+        when {
+            tab.isHome -> renderHome()
+            page != null -> renderPage(tab, page)
+            else -> tab.webView?.requestFocus()
+        }
         progress.visibility = View.GONE
         updateAddress()
         updateModeIndicator()
@@ -1543,6 +1982,9 @@ class MainActivity : Activity() {
     }
 
     private fun load(tab: BrowserTab, url: String) {
+        if (InternalPage.isInternal(url)) return
+        // Leaving an app page: its title is not the web page's.
+        if (tab.page != null) tab.title = ""
         tab.url = url
         (tab.webView ?: attachWebView(tab)).loadUrl(url)
         if (tab === activeTab) activate(activeIndex)
@@ -1632,6 +2074,8 @@ class MainActivity : Activity() {
                 installUserScript(request.url.toString())
                 return true
             }
+            // The app's own pages are never reachable from the web.
+            if (InternalPage.isInternal(request.url.toString())) return true
             return when (request.url.scheme?.lowercase()) {
                 "http", "https", "about", "data", "blob", "javascript" -> false
                 else -> {
@@ -1642,7 +2086,10 @@ class MainActivity : Activity() {
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-            if (url != null) tab.url = url
+            if (url != null && !InternalPage.isInternal(url)) {
+                tab.url = url
+                tab.favicon.navigated(url)
+            }
             tab.inputMode = null
             tab.userScripts?.newPage()
             if (tab === activeTab) {
@@ -1653,7 +2100,11 @@ class MainActivity : Activity() {
 
         // Also fires for history.pushState, which SPAs like GitHub and Claude use for navigation.
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-            if (url != null) tab.url = url
+            if (url != null && !InternalPage.isInternal(url)) {
+                tab.url = url
+                // The title here may still be the previous page's; the page's own arrives in onReceivedTitle.
+                historyStore.record(tab, url, "")
+            }
             if (tab === activeTab) updateAddress()
             applyPageFixes(view, url)
             persist()
@@ -1665,6 +2116,7 @@ class MainActivity : Activity() {
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
+            if (url != null) historyStore.retitle(tab, url, view.title.orEmpty())
             applyPageFixes(view, url)
             runUserScripts(tab, view, url, RunAt.entries.toSet())
             persist()
@@ -1695,12 +2147,13 @@ class MainActivity : Activity() {
     private inner class TabChromeClient(private val tab: BrowserTab) : WebChromeClient() {
         override fun onReceivedTitle(view: WebView, title: String?) {
             tab.title = title.orEmpty()
+            historyStore.retitle(tab, view.url ?: tab.url, tab.title)
             renderTabs()
             persist()
         }
 
         override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
-            if (icon != null && faviconStore.save(view.url ?: tab.url, icon)) renderTabs()
+            if (icon != null && tab.favicon.receive(view.url ?: tab.url, icon, faviconStore)) renderTabs()
         }
 
         override fun onProgressChanged(view: WebView, newProgress: Int) {
@@ -1914,7 +2367,7 @@ class MainActivity : Activity() {
     private fun linkMenu(menu: ContextMenu, wv: WebView) {
         val hit = wv.hitTestResult
         if (hit.type != WebView.HitTestResult.SRC_ANCHOR_TYPE) return
-        val url = hit.extra ?: return
+        val url = hit.extra?.takeUnless { InternalPage.isInternal(it) } ?: return
         menu.setHeaderTitle(url)
         menu.add(getString(R.string.open_in_new_tab)).setOnMenuItemClickListener {
             newTab(url, index = activeIndex + 1, textZoom = activeTab?.textZoom ?: TextZoom.DEFAULT, group = activeTab?.group)
@@ -1929,6 +2382,14 @@ class MainActivity : Activity() {
 
     private fun navigate(input: String) {
         val url = UrlInput.resolve(input) ?: return
+        if (InternalPage.isInternal(url)) {
+            hideKeyboard()
+            InternalPage.of(url)?.let { openPage(it) } ?: run {
+                updateAddress()
+                toast(getString(R.string.unknown_page, url))
+            }
+            return
+        }
         if (UserScript.isInstallUrl(url)) {
             hideKeyboard()
             installUserScript(url)
@@ -1973,11 +2434,7 @@ class MainActivity : Activity() {
     /** Adds the current tab's pages behind (or ahead of) the current one to [menu]; false when there are none. */
     private fun addHistoryItems(menu: Menu, back: Boolean): Boolean {
         val wv = activeTab?.webView ?: return false
-        val list = wv.copyBackForwardList()
-        val entries = (0 until list.size).map { i ->
-            list.getItemAtIndex(i).let { HistoryEntry(it.title.orEmpty(), it.url.orEmpty()) }
-        }
-        val jumps = if (back) History.back(entries, list.currentIndex) else History.forward(entries, list.currentIndex)
+        val jumps = historyJumps(wv, back)
         jumps.forEach { jump ->
             menu.add(jump.label).setOnMenuItemClickListener {
                 if (wv.canGoBackOrForward(jump.steps)) wv.goBackOrForward(jump.steps)
@@ -1987,8 +2444,40 @@ class MainActivity : Activity() {
         return jumps.isNotEmpty()
     }
 
+    /** The pages behind (or ahead of) [wv]'s current one, nearest first. */
+    private fun historyJumps(wv: WebView, back: Boolean): List<HistoryJump> {
+        val list = wv.copyBackForwardList()
+        val entries = (0 until list.size).map { i ->
+            list.getItemAtIndex(i).let { HistoryEntry(it.title.orEmpty(), it.url.orEmpty()) }
+        }
+        return if (back) History.back(entries, list.currentIndex) else History.forward(entries, list.currentIndex)
+    }
+
+    /**
+     * Gives the menu one-tap Back and Forward (greyed out with nowhere to go) for windows without the toolbar's ← / →.
+     * Their long-press lists follow only when there is more than one page to pick from, to keep the menu short.
+     */
+    private fun addHistoryMenu(menu: Menu) {
+        val wv = activeTab?.webView
+        listOf(true, false).forEach { back ->
+            val (label, action, icon) = if (back) {
+                Triple(R.string.back, ShortcutAction.BACK, R.drawable.ic_back)
+            } else {
+                Triple(R.string.forward, ShortcutAction.FORWARD, R.drawable.ic_forward)
+            }
+            val canGo = if (back) wv?.canGoBack() == true else wv?.canGoForward() == true
+            menu.add(withShortcut(getString(label), action)).setEnabled(canGo).setIcon(icon)
+                .setOnMenuItemClickListener { if (back) goBack() else goForward(); true }
+            if (wv != null && History.offersList(historyJumps(wv, back))) {
+                val pages = menu.addSubMenu(getString(if (back) R.string.back_history else R.string.forward_history))
+                pages.item.setIcon(R.drawable.ic_history)
+                addHistoryItems(pages, back)
+            }
+        }
+    }
+
     private fun reload() {
-        activeTab?.webView?.reload()
+        activeTab?.webView?.reload() ?: refreshPage()
     }
 
     private fun goBackOrLeave() {
@@ -1998,6 +2487,14 @@ class MainActivity : Activity() {
 
     private fun updateAddress() {
         if (!address.hasFocus()) address.setText(activeTab?.url.orEmpty())
+        updateStarButton()
+    }
+
+    /** ★ is filled while the shown page is one of the stars, so it says so without opening the menu. */
+    private fun updateStarButton() {
+        val url = activeTab?.takeIf { !it.isHome && it.page == null }?.url
+        val starred = url != null && Star.isStarred(url, starStore.load())
+        starButton.setImageResource(if (starred) R.drawable.ic_star else R.drawable.ic_star_border)
     }
 
     private fun focusAddress() {
@@ -2016,7 +2513,15 @@ class MainActivity : Activity() {
     private fun applyWindowSize() {
         wideOnly.forEach { it.visibility = if (compact) View.GONE else View.VISIBLE }
         applySidebar()
+        renderTabs()
     }
+
+    /**
+     * Height of tab rows and group headers (and the width of their ×). The list is dense so many tabs fit: a little
+     * taller on phones for fingers, tighter on wide windows (DeX, used with a mouse or trackpad). Both stay well above
+     * WCAG 2.5.8's 24px minimum target.
+     */
+    private fun tabRowDp(): Int = if (compact) TAB_ROW_TOUCH_DP else TAB_ROW_POINTER_DP
 
     private fun applySidebar() {
         val show = prefs.getBoolean(sidebarKey(), !compact)
@@ -2040,6 +2545,11 @@ class MainActivity : Activity() {
     /** Sizes the sidebar and, on wide windows, moves the page next to it. */
     private fun applySidebarWidth(widthDp: Int) {
         sidebar.layoutParams = (sidebar.layoutParams as FrameLayout.LayoutParams).apply { width = dp(widthDp) }
+        sidebarHandle.layoutParams = (sidebarHandle.layoutParams as FrameLayout.LayoutParams).apply {
+            width = dp(SidebarEdge.widthDp(compact))
+            leftMargin = dp(SidebarEdge.startDp(widthDp))
+            marginStart = leftMargin
+        }
         // Reassign the params (not just mutate them): a changed marginStart is not re-resolved
         // after the first layout, which left a blank strip where a hidden sidebar used to be.
         val inset = if (sidebar.visibility == View.VISIBLE && !compact) dp(widthDp) else 0
@@ -2061,8 +2571,10 @@ class MainActivity : Activity() {
             SidebarResizeLook.DRAGGING -> Palette.ACCENT_STRONG
         }
         sidebarHandleLine.setBackgroundColor(edgeColor)
-        sidebarHandleLine.layoutParams = sidebarHandleLine.layoutParams.apply {
+        // The line runs along the inside of the sidebar's edge, which is SidebarEdge.INSIDE_DP into the handle.
+        sidebarHandleLine.layoutParams = (sidebarHandleLine.layoutParams as FrameLayout.LayoutParams).apply {
             width = dp(if (dragging) SIDEBAR_DRAG_LINE_DP else 1)
+            marginStart = dp(SidebarEdge.INSIDE_DP) - width
         }
         (sidebarGrip.background as GradientDrawable).setColor(if (lit) edgeColor else Palette.MUTED)
         sidebarGrip.alpha = if (lit) 1f else SIDEBAR_GRIP_IDLE_ALPHA
@@ -2160,6 +2672,23 @@ class MainActivity : Activity() {
         if (compact && sidebar.visibility == View.VISIBLE) setSidebarVisible(false)
     }
 
+    /** Where the browser bar goes, as saved in Settings (bottom until the user picks). */
+    private fun barPosition(): BarPosition = BarPosition.decode(prefs.getString(KEY_BAR_POSITION, null))
+
+    /** Saves where the browser bar goes and moves it there right away. */
+    private fun setBarPosition(position: BarPosition) {
+        prefs.edit().putString(KEY_BAR_POSITION, position.name).apply()
+        placeBar(position)
+    }
+
+    /** Moves the browser bar and the progress bar above or below the page, leaving the page (and its WebViews) attached. */
+    private fun placeBar(position: BarPosition) {
+        hideSuggestions()
+        root.removeView(toolbar)
+        root.removeView(progress)
+        position.stack(toolbar, progress, body).forEachIndexed { i, row -> if (row !== body) root.addView(row, i) }
+    }
+
     private fun setFullscreen(enabled: Boolean) {
         fullscreen = enabled
         prefs.edit().putBoolean(KEY_FULLSCREEN, enabled).apply()
@@ -2168,6 +2697,7 @@ class MainActivity : Activity() {
 
     /** Hides the status and navigation bars; swiping from an edge shows them for a moment. */
     private fun applyFullscreen() {
+        fullscreenButton.setImageResource(if (fullscreen) R.drawable.ic_fullscreen_exit else R.drawable.ic_fullscreen)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val controller = window.insetsController ?: return
             if (fullscreen) {
@@ -2221,6 +2751,9 @@ class MainActivity : Activity() {
                 activate((action.ordinal - ShortcutAction.TAB_1.ordinal).coerceAtMost(tabs.lastIndex))
             ShortcutAction.LAST_TAB -> activate(tabs.lastIndex)
             ShortcutAction.SEARCH_TABS -> searchTabsDialog()
+            ShortcutAction.SHOW_HISTORY -> openPage(InternalPage.HISTORY)
+            ShortcutAction.SHOW_SETTINGS -> openPage(InternalPage.SETTINGS)
+            ShortcutAction.SHOW_USER_SCRIPTS -> openPage(InternalPage.USER_SCRIPTS)
             ShortcutAction.TOGGLE_PIN -> activeTab?.let { togglePin(it) }
             ShortcutAction.FOCUS_ADDRESS -> focusAddress()
             ShortcutAction.RELOAD -> reload()
@@ -2236,45 +2769,84 @@ class MainActivity : Activity() {
             ShortcutAction.LINK_HINTS -> showLinkHints(newTab = false)
             ShortcutAction.LINK_HINTS_NEW_TAB -> showLinkHints(newTab = true)
             ShortcutAction.OPEN_TERMUX -> openTermux()
-            ShortcutAction.SHOW_SHORTCUTS -> shortcutSettings()
+            ShortcutAction.SHOW_SHORTCUTS -> showShortcutSettings()
         }
     }
 
     // ---- Shortcut settings --------------------------------------------------------------
 
-    /** Lists every operation and its keys as a two-column table; picking a row edits its keys. */
-    private fun shortcutSettings() {
-        val table = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(shortcutRow(getString(R.string.shortcut_column_action), getString(R.string.shortcut_column_keys), header = true))
-        }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(getString(R.string.shortcuts_title))
-            .setView(ScrollView(this).apply { addView(table) })
-            .setPositiveButton(getString(R.string.close), null)
-            .setNeutralButton(getString(R.string.reset_all)) { _, _ ->
-                confirm(getString(R.string.reset_all_confirm)) { updateKeymap(Keymap.DEFAULT) }
-            }
-            .create()
-        ShortcutAction.entries.forEachIndexed { i, action ->
-            val keys = keymap.bindingsFor(action).joinToString("\n") { it.label() }.ifEmpty { getString(R.string.none) }
-            table.addView(shortcutRow(actionLabel(action), keys, striped = i % 2 == 1) {
-                dialog.dismiss()
-                shortcutActions(action)
-            })
-        }
-        dialog.show()
+    /** Opens Settings at its keyboard shortcuts. */
+    private fun showShortcutSettings() {
+        openPage(InternalPage.SETTINGS)
+        pageScroll.post { shortcutsHeading?.let { pageScroll.smoothScrollTo(0, it.top) } }
     }
 
+    /** Every operation and its keys as a two-column table; picking a row edits its keys. */
+    private fun addShortcutTable(list: LinearLayout) {
+        list.addView(shortcutRow(getString(R.string.shortcut_column_action), getString(R.string.shortcut_column_keys), header = true))
+        ShortcutAction.entries.forEachIndexed { i, action ->
+            val bindings = keymap.bindingsFor(action)
+            val keys = bindings.joinToString(", ") { it.label() }.ifEmpty { getString(R.string.none) }
+            list.addView(shortcutRow(actionLabel(action), keys, bindings, striped = i % 2 == 1) { shortcutActions(action) })
+        }
+        list.addView(listRow(getString(R.string.reset_all), null, {
+            confirm(getString(R.string.reset_all_confirm)) { updateKeymap(Keymap.DEFAULT) }
+        }, icon = kindIcon(R.drawable.ic_restore)))
+    }
+
+    /** One key drawn as a keycap, so a shortcut reads like the keys to press. */
+    private fun keycap(key: String) = TextView(this).apply {
+        text = key
+        textSize = 12f
+        typeface = Typeface.MONOSPACE
+        setTextColor(Palette.TEXT)
+        setPadding(dp(6), dp(1), dp(6), dp(2))
+        background = GradientDrawable().apply {
+            cornerRadius = dp(4).toFloat()
+            setColor(Palette.INPUT)
+            setStroke(dp(1), Palette.MUTED)
+        }
+    }
+
+    /** The keys of [bindings] as rows of keycaps, one row per binding, or "None". */
+    private fun keycaps(bindings: List<KeyBinding>): View {
+        if (bindings.isEmpty()) {
+            return TextView(this).apply {
+                text = getString(R.string.none)
+                textSize = 13f
+                setTextColor(Palette.MUTED)
+            }
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.END
+            bindings.forEachIndexed { i, binding ->
+                addView(LinearLayout(context).apply {
+                    gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                    binding.keys().forEachIndexed { k, key ->
+                        addView(keycap(key), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { if (k > 0) marginStart = dp(3) })
+                    }
+                }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { if (i > 0) topMargin = dp(4) })
+            }
+        }
+    }
+
+    /**
+     * A row of the shortcut table: the operation and its keys, as keycaps when [bindings] is given (the header has
+     * none). Screen readers hear the operation and the keys in words.
+     */
     private fun shortcutRow(
         action: String,
         keys: String,
+        bindings: List<KeyBinding>? = null,
         header: Boolean = false,
         striped: Boolean = false,
         onClick: (() -> Unit)? = null,
     ): View = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
-        setPadding(dp(20), dp(8), dp(20), dp(8))
+        gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = dp(TOUCH_TARGET_DP)
+        setPadding(dp(10), dp(8), dp(10), dp(8))
         background = when {
             header -> ColorDrawable(Palette.PANEL_DARK)
             onClick != null -> rippleBackground()
@@ -2286,14 +2858,18 @@ class MainActivity : Activity() {
             textSize = if (header) 12f else 14f
             setTextColor(if (header) Palette.MUTED else Palette.TEXT)
         }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        addView(TextView(context).apply {
-            text = keys
-            textSize = if (header) 12f else 13f
-            typeface = if (header) Typeface.DEFAULT else Typeface.MONOSPACE
-            setTextColor(if (header || keys == getString(R.string.none)) Palette.MUTED else Palette.TEXT)
-            gravity = Gravity.END
-            setPadding(dp(12), 0, 0, 0)
-        }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        val keysView = if (bindings == null) {
+            TextView(context).apply {
+                text = keys
+                textSize = 12f
+                setTextColor(Palette.MUTED)
+                gravity = Gravity.END
+            }
+        } else {
+            keycaps(bindings)
+        }
+        addView(keysView, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(12) })
+        if (bindings != null) contentDescription = "$action, $keys"
         if (onClick != null) setOnClickListener { onClick() }
     }
 
@@ -2308,9 +2884,7 @@ class MainActivity : Activity() {
                     1 -> updateKeymap(keymap.clear(action))
                     2 -> updateKeymap(keymap.reset(action))
                 }
-                if (which != 0) shortcutSettings()
             }
-            .setOnCancelListener { shortcutSettings() }
             .show()
     }
 
@@ -2318,14 +2892,13 @@ class MainActivity : Activity() {
         val dialog = AlertDialog.Builder(this)
             .setTitle(actionLabel(action))
             .setMessage(getString(R.string.press_key))
-            .setNegativeButton(getString(R.string.cancel)) { _, _ -> shortcutSettings() }
+            .setNegativeButton(getString(R.string.cancel), null)
             .create()
         // The dialog sees keys before its buttons, so every key (Enter and Tab included) can be captured.
         dialog.setOnKeyListener { _, keyCode, event ->
             if (event.action != KeyEvent.ACTION_DOWN || KeyEvent.isModifierKey(keyCode)) return@setOnKeyListener true
             if (keyCode == KeyEvent.KEYCODE_ESCAPE || keyCode == KeyEvent.KEYCODE_BACK) {
                 dialog.dismiss()
-                shortcutSettings()
                 return@setOnKeyListener true
             }
             val binding = KeyBinding.of(event)
@@ -2337,25 +2910,41 @@ class MainActivity : Activity() {
             updateKeymap(keymap.assign(action, binding))
             if (previous != null && previous != action) toast(getString(R.string.key_moved, binding.label(), actionLabel(previous)))
             dialog.dismiss()
-            shortcutSettings()
             true
         }
         dialog.show()
     }
 
-    // ---- Settings export / import --------------------------------------------------------
+    // ---- Backup export / import ----------------------------------------------------------
 
-    /** Asks where to save the shortcuts and stars as a file (the result arrives in [onActivityResult]). */
-    private fun exportSettings() {
-        val name = "ws-settings-" + SimpleDateFormat("yyyyMMdd", Locale.US).format(Date()) + ".json"
-        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
-            .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType(SettingsBackup.MIME_TYPE)
-            .putExtra(Intent.EXTRA_TITLE, name)
-        startDocumentPicker(intent, REQUEST_EXPORT_SETTINGS)
+    /** Asks which sections to export, then where to save the file (the result arrives in [onActivityResult]). */
+    private fun exportBackup() {
+        val boxes = BackupSection.entries.associateWith { section ->
+            CheckBox(this).apply {
+                text = getString(section.labelRes)
+                isChecked = true
+                minHeight = dp(TOUCH_TARGET_DP)
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.export_title))
+            .setView(ScrollView(this).apply { addView(form(*boxes.values.toTypedArray())) })
+            .setPositiveButton(getString(R.string.export_button)) { _, _ ->
+                val selected = boxes.filterValues { it.isChecked }.keys
+                if (selected.isEmpty()) return@setPositiveButton
+                exportSections = selected
+                val name = "ws-backup-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date()) + ".json"
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(Backup.MIME_TYPE)
+                    .putExtra(Intent.EXTRA_TITLE, name)
+                startDocumentPicker(intent, REQUEST_EXPORT_SETTINGS)
+            }
+            .setNegativeButton(getString(R.string.cancel), null)
+            .show()
     }
 
-    private fun importSettings() {
+    private fun importBackup() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
             // Files from chat apps or Drive are often typed text/plain or octet-stream rather than JSON.
@@ -2372,36 +2961,202 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun writeSettings(uri: Uri) {
-        val json = SettingsBackup(keymap, starStore.load()).encode()
-        val written = runCatching {
-            contentResolver.openOutputStream(uri, "wt")?.use { it.write(json.toByteArray()) } != null
-        }.getOrDefault(false)
-        toast(getString(if (written) R.string.settings_exported else R.string.settings_file_failed))
+    /**
+     * Writes the chosen sections to [uri]. What lives in memory or SharedPreferences is read here; the history,
+     * user scripts and the write itself run on the history thread, since the history is only read there.
+     */
+    private fun writeBackup(uri: Uri, sections: Set<BackupSection>) {
+        val open = snapshot()
+        // The list may hold an older copy of the open session; the file should have what is on screen.
+        val named = sessionStore.listNamed().let { if (open.name != null) Session.upsert(it, open) else it }
+        val base = Backup(
+            exportedAt = System.currentTimeMillis(),
+            appVersion = packageInfo().versionName,
+            settings = currentAppSettings(),
+            keymap = keymap,
+            stars = starStore.load(),
+            sessions = SessionsBackup(open, named),
+        )
+        val resolver = contentResolver
+        historyStore.load { visits ->
+            val written = runCatching {
+                val backup = Backup(
+                    base.exportedAt, base.appVersion, base.settings, base.keymap, base.stars, base.sessions,
+                    userScripts = userScriptStore.backups(),
+                    history = visits,
+                ).only(sections)
+                resolver.openOutputStream(uri, "wt")?.use { it.write(backup.encode().toByteArray()) } != null
+            }.getOrDefault(false)
+            runOnUiThread {
+                if (!isDestroyed) toast(getString(if (written) R.string.settings_exported else R.string.settings_file_failed))
+            }
+        }
     }
 
-    /** Reads an exported file and, after asking, replaces the current shortcuts and stars with it. */
-    private fun readSettings(uri: Uri) {
-        val backup = runCatching {
-            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("cannot open $uri")
-            require(bytes.size <= MAX_SETTINGS_BYTES) { "file too large" }
-            SettingsBackup.decode(String(bytes))
-        }.getOrElse {
-            toast(getString(R.string.settings_not_valid))
-            return
+    /** The app-wide settings; sidebar ones the user never changed are left out so the other device keeps its defaults. */
+    private fun currentAppSettings() = AppSettings(
+        desktopMode = desktopMode,
+        fullscreen = fullscreen,
+        sidebarVisible = if (prefs.contains(KEY_SIDEBAR)) prefs.getBoolean(KEY_SIDEBAR, true) else null,
+        sidebarVisibleCompact = if (prefs.contains(KEY_SIDEBAR_COMPACT)) prefs.getBoolean(KEY_SIDEBAR_COMPACT, false) else null,
+        sidebarWidthDp = if (prefs.contains(KEY_SIDEBAR_WIDTH)) prefs.getInt(KEY_SIDEBAR_WIDTH, SidebarWidth.DEFAULT_DP) else null,
+        historyRetention = historyRetention(),
+        termuxPlacement = termuxPlacement(),
+        barPosition = barPosition(),
+    )
+
+    /** Reads and checks a backup off the main thread, then lets the user pick what to import. */
+    private fun readBackup(uri: Uri) {
+        val resolver = contentResolver
+        try {
+            io.execute {
+                val result = runCatching {
+                    val bytes = resolver.openInputStream(uri)?.use { Backup.readAtMost(it, Backup.MAX_BYTES) } ?: error("cannot open $uri")
+                    bytes?.let { Backup.decode(String(it)) }
+                }
+                runOnUiThread {
+                    if (isDestroyed) return@runOnUiThread
+                    val backup = result.getOrNull()
+                    val error = result.exceptionOrNull()
+                    when {
+                        error is BackupRejectedException -> backupRejectedDialog(error.problems)
+                        result.isFailure -> toast(getString(R.string.settings_file_failed))
+                        backup == null -> toast(getString(R.string.backup_too_large, Backup.MAX_BYTES shr 20))
+                        backup.sections.isEmpty() -> toast(getString(R.string.backup_empty))
+                        else -> importBackupDialog(backup)
+                    }
+                }
+            }
+        } catch (e: RejectedExecutionException) {
+            toast(getString(R.string.settings_file_failed))
         }
-        confirm(resources.getQuantityString(R.plurals.import_settings_confirm, backup.stars.size, backup.stars.size)) {
-            updateKeymap(backup.keymap)
-            starStore.save(backup.stars)
-            refreshLists()
-            toast(getString(R.string.settings_imported))
+    }
+
+    /** Says why a file cannot be imported: a newer format on its own, otherwise the first problems found. */
+    private fun backupRejectedDialog(problems: List<BackupProblem>) {
+        val wholeFile = setOf(BackupProblemKind.NEWER_VERSION, BackupProblemKind.NOT_JSON, BackupProblemKind.NOT_BACKUP, BackupProblemKind.UNSUPPORTED_VERSION)
+        val lines = problems.take(BACKUP_PROBLEMS_SHOWN).map {
+            if (it.kind in wholeFile) getString(it.kind.messageRes, it.detail) else getString(it.kind.messageRes, it.path, it.detail)
         }
+        val more = problems.size - lines.size
+        val message = if (problems.singleOrNull()?.kind in wholeFile) {
+            lines.single()
+        } else {
+            val rest = if (more > 0) resources.getQuantityString(R.plurals.backup_more_problems, more, more) else null
+            (listOf(getString(R.string.backup_rejected_nothing_imported)) + lines.map { "• $it" } + listOfNotNull(rest)).joinToString("\n")
+        }
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.backup_rejected_title))
+            .setMessage(message)
+            .setPositiveButton(getString(R.string.close), null)
+            .show()
+    }
+
+    /** Shows what the file holds; each section can be ticked and, where it makes sense, merged or replaced. */
+    private fun importBackupDialog(backup: Backup) {
+        val info = listOfNotNull(
+            backup.exportedAt?.let { getString(R.string.backup_info, formatTime(it), backup.appVersion ?: "-") },
+        )
+        val views = mutableListOf<View>()
+        val choices = backup.sections.associateWith { section ->
+            val label = getString(R.string.backup_section_count, getString(section.labelRes), backup.count(section) ?: 0)
+            val box = CheckBox(this).apply {
+                text = label
+                isChecked = true
+                minHeight = dp(TOUCH_TARGET_DP)
+            }
+            views += box
+            val modes = section.modes.associateWith { mode ->
+                RadioButton(this).apply {
+                    id = View.generateViewId()
+                    text = getString(mode.labelRes)
+                    isChecked = mode == section.defaultMode
+                    minHeight = dp(TOUCH_TARGET_DP)
+                }
+            }
+            if (modes.size > 1) {
+                val group = RadioGroup(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(dp(GROUP_INDENT_DP * 2), 0, 0, 0)
+                    modes.values.forEach { addView(it) }
+                }
+                box.setOnCheckedChangeListener { _, checked -> modes.values.forEach { it.isEnabled = checked } }
+                views += group
+            } else {
+                views += TextView(this).apply {
+                    text = getString(R.string.backup_replaces)
+                    setPadding(dp(GROUP_INDENT_DP * 2), 0, 0, dp(8))
+                }
+            }
+            box to modes
+        }
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.import_title))
+            .apply { if (info.isNotEmpty()) setMessage(info.joinToString("\n")) }
+            .setView(ScrollView(this).apply { addView(form(*views.toTypedArray())) })
+            .setPositiveButton(getString(R.string.import_button)) { _, _ ->
+                val picked = choices.filterValues { (box, _) -> box.isChecked }
+                    .mapValues { (_, choice) -> choice.second.entries.first { it.value.isChecked }.key }
+                val replaced = picked.filterValues { it == ImportMode.REPLACE }.keys
+                when {
+                    picked.isEmpty() -> Unit
+                    replaced.isEmpty() -> applyBackup(backup, picked)
+                    else -> confirm(getString(R.string.import_replace_confirm, replaced.joinToString { getString(it.labelRes) })) {
+                        applyBackup(backup, picked)
+                    }
+                }
+            }
+            .setNegativeButton(getString(R.string.cancel), null)
+            .show()
+    }
+
+    /** Imports the picked sections in [BackupSection] order, each the way [BackupMerge] describes. */
+    private fun applyBackup(backup: Backup, picked: Map<BackupSection, ImportMode>) {
+        for ((section, mode) in picked.entries.sortedBy { it.key.ordinal }) {
+            when (section) {
+                BackupSection.SETTINGS -> backup.settings?.let { applyAppSettings(it) }
+                BackupSection.SHORTCUTS -> backup.keymap?.let { updateKeymap(it) }
+                BackupSection.STARS -> backup.stars?.let { starStore.save(BackupMerge.stars(starStore.load(), it, mode)) }
+                BackupSection.SESSIONS -> backup.sessions?.let {
+                    val imported = it.toImport(getString(R.string.imported_session_name, formatTime(it.current?.savedAt ?: System.currentTimeMillis())))
+                    sessionStore.replaceNamed(BackupMerge.sessions(sessionStore.listNamed(), imported, mode))
+                }
+                BackupSection.USER_SCRIPTS -> backup.userScripts?.let {
+                    val plan = BackupMerge.userScripts(userScriptStore.backups(), it, mode)
+                    plan.write.forEach { s -> userScriptStore.restore(s) }
+                    plan.delete.forEach { id -> userScriptStore.delete(id) }
+                }
+                BackupSection.HISTORY -> backup.history?.let { historyStore.import(it, mode) }
+            }
+        }
+        refreshLists()
+        toast(getString(R.string.settings_imported))
+    }
+
+    /** Applies the settings the file has, leaving the others as they are. */
+    private fun applyAppSettings(settings: AppSettings) {
+        settings.desktopMode?.takeIf { it != desktopMode }?.let { setDesktopMode(it) }
+        settings.fullscreen?.let { setFullscreen(it) }
+        settings.barPosition?.let { setBarPosition(it) }
+        prefs.edit().apply {
+            settings.sidebarVisible?.let { putBoolean(KEY_SIDEBAR, it) }
+            settings.sidebarVisibleCompact?.let { putBoolean(KEY_SIDEBAR_COMPACT, it) }
+            settings.sidebarWidthDp?.let { putInt(KEY_SIDEBAR_WIDTH, it) }
+            settings.historyRetention?.let { putString(KEY_HISTORY_RETENTION, it.name) }
+            settings.termuxPlacement?.let { putString(KEY_TERMUX_PLACEMENT, it.name) }
+        }.apply()
+        settings.historyRetention?.let {
+            historyStore.retention = it
+            historyStore.prune()
+        }
+        applySidebar()
     }
 
     private fun updateKeymap(updated: Keymap) {
         keymap = updated
         keymapStore.save(updated)
         refreshShortcutHints()
+        refreshPage()
     }
 
     // ---- Page snapshots ---------------------------------------------------------------
@@ -2618,70 +3373,99 @@ class MainActivity : Activity() {
 
     // ---- User scripts -------------------------------------------------------------------
 
-    /** The user scripts submenu of ⋮: the current page's script commands, then managing and installing scripts. */
-    private fun addUserScriptMenu(menu: Menu) {
-        val bridge = activeTab?.userScripts
-        menu.addSubMenu(getString(R.string.user_scripts)).apply {
-            setGroupDividerEnabled(true)
-            bridge?.menuCommands.orEmpty().forEach { command ->
-                add(GROUP_ITEMS, Menu.NONE, Menu.NONE, getString(R.string.menu_command, command.caption, command.scriptName))
-                    .setOnMenuItemClickListener { bridge?.runCommand(command); true }
+    /** The current page's user script commands (`GM_registerMenuCommand`) in ⋮; nothing when it has none. */
+    private fun addScriptCommandsMenu(menu: Menu) {
+        val bridge = activeTab?.userScripts ?: return
+        val commands = bridge.menuCommands
+        if (commands.isEmpty()) return
+        menu.addSubMenu(getString(R.string.script_commands)).apply {
+            item.setIcon(R.drawable.ic_code)
+            commands.forEach { command ->
+                add(getString(R.string.menu_command, command.caption, command.scriptName))
+                    .setOnMenuItemClickListener { bridge.runCommand(command); true }
             }
-            add(GROUP_ACTIONS, Menu.NONE, Menu.NONE, getString(R.string.manage_user_scripts))
-                .setOnMenuItemClickListener { manageUserScripts(); true }
-            add(GROUP_ACTIONS, Menu.NONE, Menu.NONE, getString(R.string.install_script_from_url))
-                .setOnMenuItemClickListener { installFromUrlDialog(); true }
-            add(GROUP_ACTIONS, Menu.NONE, Menu.NONE, getString(R.string.install_script_from_file))
-                .setOnMenuItemClickListener { pickUserScriptFile(); true }
-            add(GROUP_ACTIONS, Menu.NONE, Menu.NONE, getString(R.string.find_user_scripts))
-                .setOnMenuItemClickListener { newTab(GREASY_FORK_URL, index = activeIndex + 1); true }
         }
     }
 
-    private fun manageUserScripts() {
+    /** A small outlined label, e.g. "built in" next to a script. */
+    private fun badge(text: String) = TextView(this).apply {
+        this.text = text
+        textSize = 11f
+        setTextColor(Palette.MUTED)
+        setPadding(dp(6), dp(1), dp(6), dp(2))
+        background = GradientDrawable().apply {
+            cornerRadius = dp(8).toFloat()
+            setStroke(dp(1), Palette.MUTED)
+        }
+    }
+
+    /** The User scripts page: installing, then every script with its state, an on / off switch and its actions. */
+    private fun renderUserScriptsPage(list: LinearLayout) {
+        list.addView(listRow(getString(R.string.install_script_from_url), null, { installFromUrlDialog() }, icon = kindIcon(R.drawable.ic_link)))
+        list.addView(listRow(getString(R.string.install_script_from_file), null, { pickUserScriptFile() }, icon = kindIcon(R.drawable.ic_file)))
+        list.addView(listRow(getString(R.string.find_user_scripts), GREASY_FORK_URL, { newTab(GREASY_FORK_URL, index = activeIndex + 1) }, icon = kindIcon(R.drawable.ic_public)))
+        list.addView(sectionLabel(getString(R.string.installed_user_scripts)))
         val scripts = userScriptStore.list()
-        val pageUrl = activeTab?.url.orEmpty()
-        val items = scripts.map { script ->
-            val state = when {
-                !script.enabled -> getString(R.string.user_script_off)
-                script.meta.runsOn(pageUrl) -> getString(R.string.user_script_here)
-                else -> null
-            }
-            val builtin = getString(R.string.user_script_builtin).takeIf { script.builtin }
-            listOfNotNull("${script.meta.name} ${script.meta.version}".trim(), listOfNotNull(builtin, state).joinToString(" · ").ifEmpty { null })
-                .joinToString("\n")
-        }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle(getString(R.string.user_scripts))
-            .apply {
-                if (scripts.isEmpty()) setMessage(getString(R.string.user_scripts_empty))
-                else setItems(items) { _, which -> userScriptActions(scripts[which]) }
-            }
-            .setPositiveButton(getString(R.string.close), null)
-            .setNeutralButton(getString(R.string.install_script_from_url)) { _, _ -> installFromUrlDialog() }
-            .show()
+        if (scripts.isEmpty()) list.addView(pageNote(getString(R.string.user_scripts_empty)))
+        scripts.forEach { list.addView(userScriptRow(it)) }
+    }
+
+    /**
+     * A script's name, version, stored values and where it runs; tapping it opens its actions. The switch shows and
+     * changes whether it runs, and a "built in" badge marks the scripts that come with ws.
+     */
+    private fun userScriptRow(script: UserScript): View {
+        val values = userScriptStore.valueKeys(script.id).size
+        val runsOn = (script.meta.matches + script.meta.includes).ifEmpty { listOf(getString(R.string.user_script_everywhere)) }
+        val subtitle = listOfNotNull(
+            resources.getQuantityString(R.plurals.user_script_values, values, values).takeIf { values > 0 },
+            runsOn.joinToString(", "),
+        ).joinToString(" · ")
+        val title = "${script.meta.name} ${script.meta.version}".trim()
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(
+                listRow(title, subtitle, { userScriptActions(script) }, { userScriptActions(script) }, icon = kindIcon(R.drawable.ic_code)),
+                LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f),
+            )
+            if (script.builtin) addView(badge(getString(R.string.user_script_builtin)))
+            addView(Switch(context).apply {
+                isChecked = script.enabled
+                contentDescription = getString(R.string.run_user_script, script.meta.name)
+                minWidth = dp(TOUCH_TARGET_DP)
+                minHeight = dp(TOUCH_TARGET_DP)
+                setPadding(dp(8), 0, dp(10), 0)
+                setOnCheckedChangeListener { _, on ->
+                    userScriptStore.setEnabled(script.id, on)
+                    refreshPage()
+                }
+            })
+        }
     }
 
     /** A built-in script can be turned off or reset but not deleted; it is updated with the app, not from the web. */
     private fun userScriptActions(script: UserScript) {
+        val values = userScriptStore.valueKeys(script.id).size
         val actions = listOfNotNull<Pair<String, () -> Unit>>(
             getString(if (script.enabled) R.string.disable else R.string.enable) to {
                 userScriptStore.setEnabled(script.id, !script.enabled)
-                manageUserScripts()
+                refreshPage()
             },
             getString(R.string.details) to { userScriptDetails(script) },
+            (getString(R.string.stored_values, values) to { userScriptValues(script) }).takeIf { values > 0 },
             (getString(R.string.check_for_update) to { updateUserScript(script) }).takeUnless { script.builtin },
             (getString(R.string.reset_user_script) to {
                 confirm(getString(R.string.reset_user_script_confirm, script.meta.name)) {
                     builtinScripts.reset(script.id)
                     toast(getString(R.string.user_script_reset, script.meta.name))
-                    manageUserScripts()
+                    refreshPage()
                 }
             }).takeIf { builtinScripts.isBundled(script.id) },
             (getString(R.string.delete) to {
                 confirm(getString(R.string.delete_user_script_confirm, script.meta.name)) {
                     userScriptStore.delete(script.id)
-                    manageUserScripts()
+                    refreshPage()
                 }
             }).takeUnless { script.builtin },
         )
@@ -2696,6 +3480,32 @@ class MainActivity : Activity() {
             .setTitle(script.meta.name)
             .setMessage(userScriptSummary(script, null))
             .setPositiveButton(getString(R.string.close), null)
+            .show()
+    }
+
+    /**
+     * What a script keeps with `GM_setValue` (e.g. the sites the Vim keys are off on); picking one deletes it, so a
+     * script's per-site choices can be undone here.
+     */
+    private fun userScriptValues(script: UserScript) {
+        val keys = userScriptStore.valueKeys(script.id).sorted()
+        if (keys.isEmpty()) return
+        val items = keys.map { key -> "$key = ${userScriptStore.getValue(script.id, key).orEmpty().take(VALUE_PREVIEW_CHARS)}" }
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.stored_values, keys.size))
+            .setItems(items.toTypedArray()) { _, which ->
+                confirm(getString(R.string.delete_confirm, keys[which])) {
+                    userScriptStore.deleteValue(script.id, keys[which])
+                    refreshPage()
+                }
+            }
+            .setNeutralButton(getString(R.string.delete_all)) { _, _ ->
+                confirm(getString(R.string.delete_all_values_confirm, script.meta.name)) {
+                    keys.forEach { userScriptStore.deleteValue(script.id, it) }
+                    refreshPage()
+                }
+            }
+            .setNegativeButton(getString(R.string.close), null)
             .show()
     }
 
@@ -2732,6 +3542,7 @@ class MainActivity : Activity() {
             .setPositiveButton(getString(if (old == null) R.string.install else R.string.update)) { _, _ ->
                 userScriptStore.install(script)
                 toast(getString(R.string.user_script_installed, script.meta.name))
+                refreshPage()
             }
             .setNegativeButton(getString(R.string.cancel), null)
             .show()
@@ -2808,10 +3619,18 @@ class MainActivity : Activity() {
 
     // ---- Outside the app ----------------------------------------------------------------
 
+    /** Opens Termux next to ws: where the setting says in a DeX window, in the other half of the split screen on a phone. */
     private fun openTermux() {
         val launch = packageManager.getLaunchIntentForPackage(TERMUX_PACKAGE)
         if (launch != null) {
-            startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT))
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val bounds = if (inFreeformWindow()) termuxPlacement().launchBounds(windowBounds()) else null
+            if (bounds == null) {
+                startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT))
+            } else {
+                val rect = Rect(bounds.left, bounds.top, bounds.right, bounds.bottom)
+                startActivity(launch, ActivityOptions.makeBasic().setLaunchBounds(rect).toBundle())
+            }
             return
         }
         AlertDialog.Builder(this)
@@ -2820,6 +3639,31 @@ class MainActivity : Activity() {
             .setPositiveButton(getString(R.string.open_fdroid)) { _, _ -> openExternal(TERMUX_FDROID_URL) }
             .setNegativeButton(getString(R.string.close), null)
             .show()
+    }
+
+    private fun termuxPlacement(): TermuxPlacement = TermuxPlacement.decode(prefs.getString(KEY_TERMUX_PLACEMENT, null))
+
+    /** Whether ws is a freeform window (DeX or another desktop mode), the only place launch bounds are honoured. */
+    private fun inFreeformWindow(): Boolean {
+        val config = resources.configuration
+        // No public API reports the windowing mode, but Configuration's text carries it; Samsung documents
+        // semDesktopModeEnabled for detecting DeX.
+        if (config.toString().contains("mWindowingMode=freeform")) return true
+        return runCatching {
+            config.javaClass.getField("semDesktopModeEnabled").getInt(config) ==
+                config.javaClass.getField("SEM_DESKTOP_MODE_ENABLED").getInt(config)
+        }.getOrDefault(false)
+    }
+
+    /** ws's window in screen pixels. */
+    private fun windowBounds(): WindowBounds {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val r = windowManager.currentWindowMetrics.bounds
+            return WindowBounds(r.left, r.top, r.right, r.bottom)
+        }
+        val decor = window.decorView
+        val location = IntArray(2).also { decor.getLocationOnScreen(it) }
+        return WindowBounds(location[0], location[1], location[0] + decor.width, location[1] + decor.height)
     }
 
     /** Opens a URL in another app; on DeX it opens in a window next to ws. */
@@ -2873,7 +3717,7 @@ class MainActivity : Activity() {
         if (intent?.action != Intent.ACTION_SEND) return
         val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
         val match = Patterns.WEB_URL.matcher(text)
-        val url = UrlInput.resolve(if (match.find()) match.group() else text) ?: return
+        val url = UrlInput.resolve(if (match.find()) match.group() else text)?.takeUnless { InternalPage.isInternal(it) } ?: return
         newTab(url)
     }
 
@@ -2881,28 +3725,28 @@ class MainActivity : Activity() {
 
     private fun showMenu(anchor: View) {
         val popup = PopupMenu(this, anchor)
+        // An icon in front of each item lets the eye find it before reading the label.
+        popup.setForceShowIcon(true)
         val menu = popup.menu
-        val onPage = activeTab?.isHome == false
+        val onPage = activeTab?.let { !it.isHome && it.page == null } == true
+        // The back / forward buttons, and so their long-press lists, are hidden on compact: there is no room for them
+        // beside the address, and the back gesture cannot go forward. So they lead the menu, like in Chrome.
+        if (compact) addHistoryMenu(menu)
         // Operations on tabs live in the tab list (+, search, long-press a tab); reopening has no other button.
         menu.add(withShortcut(getString(R.string.action_reopen_tab), ShortcutAction.REOPEN_TAB)).setEnabled(closedTabs.isNotEmpty())
+            .setIcon(R.drawable.ic_undo)
             .setOnMenuItemClickListener { reopenClosedTab(); true }
-        // The back / forward buttons, and so their long-press lists, are hidden on compact.
-        if (compact) {
-            val backPages = menu.addSubMenu(getString(R.string.back_history))
-            backPages.item.isEnabled = addHistoryItems(backPages, back = true)
-            val forwardPages = menu.addSubMenu(getString(R.string.forward_history))
-            forwardPages.item.isEnabled = addHistoryItems(forwardPages, back = false)
-        }
-        menu.add(getString(R.string.open_in_external_browser)).setEnabled(onPage).setOnMenuItemClickListener {
+        menu.add(getString(R.string.open_in_external_browser)).setEnabled(onPage).setIcon(R.drawable.ic_open_in_new).setOnMenuItemClickListener {
             activeTab?.let { openExternal(it.url) }
             true
         }
-        menu.add(getString(R.string.copy_link)).setEnabled(onPage).setOnMenuItemClickListener {
+        menu.add(getString(R.string.copy_link)).setEnabled(onPage).setIcon(R.drawable.ic_link).setOnMenuItemClickListener {
             activeTab?.let { copyToClipboard(it.url) }
             true
         }
         val zoom = activeTab?.textZoom ?: TextZoom.DEFAULT
         menu.addSubMenu(getString(R.string.text_size_menu, zoom)).apply {
+            item.setIcon(R.drawable.ic_text_size)
             add(withShortcut(getString(R.string.larger), ShortcutAction.ZOOM_IN)).setEnabled(zoom < TextZoom.LEVELS.last())
                 .setOnMenuItemClickListener { setTextZoom { TextZoom.larger(it) }; true }
             add(withShortcut(getString(R.string.smaller), ShortcutAction.ZOOM_OUT)).setEnabled(zoom > TextZoom.LEVELS.first())
@@ -2911,18 +3755,203 @@ class MainActivity : Activity() {
                 .setOnMenuItemClickListener { setTextZoom { TextZoom.DEFAULT }; true }
         }
         addSessionMenu(menu)
-        addUserScriptMenu(menu)
+        addScriptCommandsMenu(menu)
         menu.add(withShortcut(getString(R.string.fullscreen), ShortcutAction.TOGGLE_FULLSCREEN)).setCheckable(true).setChecked(fullscreen)
+            .setIcon(R.drawable.ic_fullscreen)
             .setOnMenuItemClickListener { setFullscreen(!fullscreen); true }
         menu.add(getString(R.string.desktop_mode)).setCheckable(true).setChecked(desktopMode)
+            .setIcon(R.drawable.ic_desktop)
             .setOnMenuItemClickListener { setDesktopMode(!desktopMode); true }
-        menu.add(withShortcut(getString(R.string.open_termux), ShortcutAction.OPEN_TERMUX)).setOnMenuItemClickListener { openTermux(); true }
-        menu.add(withShortcut(getString(R.string.shortcut_settings), ShortcutAction.SHOW_SHORTCUTS))
-            .setOnMenuItemClickListener { shortcutSettings(); true }
-        menu.add(getString(R.string.export_settings)).setOnMenuItemClickListener { exportSettings(); true }
-        menu.add(getString(R.string.import_settings)).setOnMenuItemClickListener { importSettings(); true }
-        menu.add(getString(R.string.about)).setOnMenuItemClickListener { aboutDialog(); true }
+        // Everything else is managed on the app's own pages, like chrome://settings.
+        listOf(
+            InternalPage.HISTORY to ShortcutAction.SHOW_HISTORY,
+            InternalPage.USER_SCRIPTS to ShortcutAction.SHOW_USER_SCRIPTS,
+            InternalPage.SETTINGS to ShortcutAction.SHOW_SETTINGS,
+        ).forEach { (page, action) ->
+            menu.add(withShortcut(getString(page.titleRes), action)).setIcon(page.iconRes).setOnMenuItemClickListener { openPage(page); true }
+        }
         popup.show()
+    }
+
+    // ---- The app's own pages ------------------------------------------------------------
+
+    /** Shows [page] the way Chrome opens its settings: in the Home tab shown, the tab already showing it, or a new tab. */
+    private fun openPage(page: InternalPage) {
+        hideSuggestions()
+        when (val target = InternalPages.target(page, tabs.map { it.url }, activeIndex, activeTab?.isHome == true)) {
+            is PageTarget.Switch -> selectTab(target.index)
+            PageTarget.Current -> {
+                activeTab?.url = page.url
+                activate(activeIndex)
+            }
+            PageTarget.NewTab -> selectTab(insertTab(activeIndex + 1, BrowserTab(page.url, getString(page.titleRes))))
+        }
+    }
+
+    /** Draws the shown app page again (after its data changed), keeping where it was scrolled to. */
+    private fun refreshPage() {
+        val tab = activeTab ?: return
+        val page = tab.page ?: return
+        if (pageScroll.visibility != View.VISIBLE) return
+        val scrollY = pageScroll.scrollY
+        renderPage(tab, page)
+        pageScroll.post { pageScroll.scrollTo(0, scrollY) }
+    }
+
+    private fun renderPage(tab: BrowserTab, page: InternalPage) {
+        tab.title = getString(page.titleRes)
+        pageList.removeAllViews()
+        shortcutsHeading = null
+        val side = dp(if (compact) PAGE_PADDING_COMPACT_DP else PAGE_PADDING_DP)
+        pageList.setPadding(side, dp(24), side, dp(32))
+        pageList.addView(TextView(this).apply {
+            text = getString(page.titleRes)
+            textSize = 26f
+            setTextColor(Palette.TEXT)
+            isAccessibilityHeading = true
+            // Not just the page's name, which its tab row already says.
+            contentDescription = getString(R.string.page_heading, text)
+            setPadding(dp(10), 0, dp(10), dp(8))
+        })
+        when (page) {
+            InternalPage.SETTINGS -> renderSettingsPage(pageList)
+            InternalPage.HISTORY -> renderHistoryPage(pageList)
+            InternalPage.USER_SCRIPTS -> renderUserScriptsPage(pageList)
+        }
+    }
+
+    /** Settings: display, Termux, history, user scripts, keyboard shortcuts, backup and the version. */
+    private fun renderSettingsPage(list: LinearLayout) {
+        list.addView(sectionLabel(getString(R.string.settings_display)))
+        list.addView(switchRow(withShortcut(getString(R.string.fullscreen), ShortcutAction.TOGGLE_FULLSCREEN), R.drawable.ic_fullscreen, fullscreen) { setFullscreen(it) })
+        list.addView(switchRow(getString(R.string.desktop_mode), R.drawable.ic_desktop, desktopMode) { setDesktopMode(it) })
+        list.addView(pageNote(getString(R.string.desktop_mode_note)))
+        list.addView(inlineChoiceRow(getString(R.string.bar_position), BarPosition.entries, barPosition(), { getString(it.labelRes) }, { it.iconRes }) {
+            setBarPosition(it)
+        })
+
+        list.addView(sectionLabel(getString(R.string.termux_placement)))
+        list.addView(choiceGroup(TermuxPlacement.entries, termuxPlacement(), { getString(it.labelRes) }) {
+            prefs.edit().putString(KEY_TERMUX_PLACEMENT, it.name).apply()
+        })
+        list.addView(pageNote(getString(R.string.termux_placement_note)))
+
+        list.addView(sectionLabel(getString(R.string.keep_history)))
+        list.addView(choiceGroup(HistoryRetention.entries, historyRetention(), ::retentionLabel) { setHistoryRetention(it) })
+        list.addView(listRow(withShortcut(getString(R.string.show_history), ShortcutAction.SHOW_HISTORY), null, { openPage(InternalPage.HISTORY) }, icon = kindIcon(R.drawable.ic_history)))
+        list.addView(listRow(getString(R.string.clear_history), null, { clearHistoryDialog() }, icon = kindIcon(R.drawable.ic_trash)))
+
+        list.addView(sectionLabel(getString(R.string.user_scripts)))
+        list.addView(listRow(getString(R.string.manage_user_scripts), null, { openPage(InternalPage.USER_SCRIPTS) }, icon = kindIcon(R.drawable.ic_code)))
+
+        list.addView(sectionLabel(getString(R.string.shortcuts_title)).also { shortcutsHeading = it })
+        addShortcutTable(list)
+
+        list.addView(sectionLabel(getString(R.string.settings_backup)))
+        list.addView(listRow(getString(R.string.export_settings), getString(R.string.export_note), { exportBackup() }, icon = kindIcon(R.drawable.ic_upload)))
+        list.addView(listRow(getString(R.string.import_settings), null, { importBackup() }, icon = kindIcon(R.drawable.ic_download)))
+
+        list.addView(sectionLabel(getString(R.string.about)))
+        val about = aboutText()
+        list.addView(pageNote(about))
+        list.addView(listRow(getString(R.string.copy_version), null, { copyToClipboard(about) }, icon = kindIcon(R.drawable.ic_copy)))
+    }
+
+    /** A setting that is on or off, as a full-width switch with an [icon] before its label. */
+    private fun switchRow(label: String, icon: Int, checked: Boolean, onChange: (Boolean) -> Unit): View = Switch(this).apply {
+        text = label
+        textSize = 14f
+        setTextColor(Palette.TEXT)
+        getDrawable(icon)?.let { d ->
+            d.setBounds(0, 0, dp(KIND_ICON_DP), dp(KIND_ICON_DP))
+            setCompoundDrawablesRelative(d, null, null, null)
+        }
+        compoundDrawablePadding = dp(10)
+        isChecked = checked
+        minHeight = dp(TOUCH_TARGET_DP)
+        setPadding(dp(10), 0, dp(10), 0)
+        setOnCheckedChangeListener { _, on -> onChange(on) }
+    }
+
+    /** Picks one of [options] with radio buttons; [onPick] gets the new choice. */
+    private fun <T> choiceGroup(options: List<T>, current: T, label: (T) -> String, onPick: (T) -> Unit): View = RadioGroup(this).apply {
+        orientation = RadioGroup.VERTICAL
+        setPadding(dp(4), 0, dp(10), 0)
+        options.forEach { option ->
+            addView(RadioButton(context).apply {
+                id = View.generateViewId()
+                text = label(option)
+                textSize = 14f
+                setTextColor(Palette.TEXT)
+                minHeight = dp(TOUCH_TARGET_DP)
+                isChecked = option == current
+                setOnCheckedChangeListener { _, checked -> if (checked) onPick(option) }
+            }, RadioGroup.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+    }
+
+    /** A setting with a few short [options] on one row: its [label], then a radio button with an icon for each option. */
+    private fun <T> inlineChoiceRow(
+        label: String,
+        options: List<T>,
+        current: T,
+        optionLabel: (T) -> String,
+        optionIcon: (T) -> Int,
+        onPick: (T) -> Unit,
+    ): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = dp(TOUCH_TARGET_DP)
+        setPadding(dp(10), 0, dp(10), 0)
+        val heading = TextView(context).apply {
+            text = label
+            textSize = 14f
+            setTextColor(Palette.TEXT)
+        }
+        addView(heading, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        addView(RadioGroup(context).apply {
+            orientation = RadioGroup.HORIZONTAL
+            options.forEach { option ->
+                addView(RadioButton(context).apply {
+                    id = View.generateViewId()
+                    text = optionLabel(option)
+                    textSize = 14f
+                    setTextColor(Palette.TEXT)
+                    minHeight = dp(TOUCH_TARGET_DP)
+                    getDrawable(optionIcon(option))?.let { d ->
+                        d.setBounds(0, 0, dp(KIND_ICON_DP), dp(KIND_ICON_DP))
+                        setCompoundDrawablesRelative(d, null, null, null)
+                    }
+                    compoundDrawablePadding = dp(6)
+                    isChecked = option == current
+                    setOnCheckedChangeListener { _, checked -> if (checked) onPick(option) }
+                }, RadioGroup.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) })
+            }
+        })
+    }
+
+    /** A search box on a page, as tall as a touch target. */
+    private fun pageInput(hint: String) = EditText(this).apply {
+        this.hint = hint
+        setSingleLine()
+        textSize = 14f
+        setTextColor(Palette.TEXT)
+        setHintTextColor(Palette.MUTED)
+        minHeight = dp(TOUCH_TARGET_DP)
+        background = GradientDrawable().apply {
+            cornerRadius = dp(8).toFloat()
+            setColor(Palette.INPUT)
+        }
+        setPadding(dp(12), dp(8), dp(12), dp(8))
+        layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(dp(10), dp(4), dp(10), dp(8)) }
+    }
+
+    /** Muted explanatory text on a page. */
+    private fun pageNote(text: String) = TextView(this).apply {
+        this.text = text
+        textSize = 13f
+        setTextColor(Palette.MUTED)
+        setPadding(dp(10), dp(4), dp(10), dp(8))
     }
 
     /** The ★ menu: open a star, star the current page, or edit the stars. */
@@ -2935,7 +3964,7 @@ class MainActivity : Activity() {
             menu.add(GROUP_ITEMS, Menu.NONE, Menu.NONE, if (star.external) "${star.name} ↗" else star.name)
                 .setOnMenuItemClickListener { openStar(star); true }
         }
-        menu.add(GROUP_ACTIONS, Menu.NONE, Menu.NONE, getString(R.string.add_page_as_star)).setEnabled(activeTab?.isHome == false)
+        menu.add(GROUP_ACTIONS, Menu.NONE, Menu.NONE, getString(R.string.add_page_as_star)).setEnabled(activeTab?.let { !it.isHome && it.page == null } == true)
             .setOnMenuItemClickListener {
                 activeTab?.let { editStarDialog(null, it.title, it.url) }
                 true
@@ -2952,6 +3981,7 @@ class MainActivity : Activity() {
     private fun addSessionMenu(menu: Menu) {
         val named = sessionStore.listNamed()
         menu.addSubMenu(getString(R.string.section_sessions)).apply {
+            item.setIcon(R.drawable.ic_layers)
             setGroupDividerEnabled(true)
             if (sessionName == null) {
                 add(GROUP_ITEMS, Menu.NONE, Menu.NONE, getString(R.string.unsaved_session, tabCount(tabs.size)))
@@ -2981,17 +4011,11 @@ class MainActivity : Activity() {
             .show()
     }
 
-    /** Shows which build of the app (and of the system WebView) is running, so it can be checked and reported. */
-    private fun aboutDialog() {
+    /** Which build of the app (and of the system WebView) is running, so it can be checked and reported. */
+    private fun aboutText(): String {
         val info = packageInfo()
         val webView = WebView.getCurrentWebViewPackage()?.versionName ?: "-"
-        val text = getString(R.string.about_text, info.versionName, info.longVersionCode, packageName, webView, Build.VERSION.RELEASE)
-        AlertDialog.Builder(this)
-            .setTitle(getString(R.string.app_name))
-            .setMessage(text)
-            .setPositiveButton(getString(R.string.close), null)
-            .setNeutralButton(getString(R.string.copy)) { _, _ -> copyToClipboard(text) }
-            .show()
+        return getString(R.string.about_text, info.versionName, info.longVersionCode, packageName, webView, Build.VERSION.RELEASE)
     }
 
     private fun packageInfo(): PackageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -3051,7 +4075,7 @@ class MainActivity : Activity() {
         const val KEY_FULLSCREEN = "fullscreen"
         const val COMPACT_WIDTH_DP = 600
         const val KEY_SIDEBAR_WIDTH = "sidebar_width"
-        const val SIDEBAR_HANDLE_DP = 12
+        const val SIDEBAR_ELEVATION_DP = 8
         const val SIDEBAR_GRIP_WIDTH_DP = 4
         const val SIDEBAR_GRIP_HEIGHT_DP = 40
         const val SIDEBAR_GRIP_IDLE_ALPHA = 0.5f
@@ -3063,11 +4087,29 @@ class MainActivity : Activity() {
         const val REQUEST_INSTALL_SCRIPT = 4
         const val MAX_SCRIPT_BYTES = 8 shl 20
         const val USER_SCRIPT_DIR = "userscripts"
+        const val HISTORY_FILE = "history.json"
+        const val KEY_HISTORY_RETENTION = "history_retention"
+        const val KEY_TERMUX_PLACEMENT = "termux_placement"
+        const val KEY_BAR_POSITION = "bar_position"
+
+        /** History rows drawn at once; more are reached by searching. */
+        const val HISTORY_SHOWN = 200
+
+        /** The app's pages stay readable on a wide DeX window instead of stretching across it. */
+        const val PAGE_MAX_WIDTH_DP = 760
+        const val PAGE_PADDING_DP = 32
+        const val PAGE_PADDING_COMPACT_DP = 6
+        const val VALUE_PREVIEW_CHARS = 120
+
+        /** The suggestion list is at least this wide, so it stays readable under a narrow address bar on a phone. */
+        const val OMNIBOX_MIN_WIDTH_DP = 320
+        const val KIND_ICON_DP = 20
+        const val HOUR_MS = 60L * 60 * 1000
         const val BUILTIN_SCRIPT_DIR = "userscripts"
         const val IO_THREADS = 4
         val EARLY_RUN_AT = setOf(RunAt.DOCUMENT_START, RunAt.DOCUMENT_END)
-        const val MAX_SETTINGS_BYTES = 1 shl 20
         const val MAX_CLOSED_TABS = 25
+        const val BACKUP_PROBLEMS_SHOWN = 10
         const val LINK_CLICK_WINDOW_MS = 1500L
         const val STRIPE_COLOR = 0x0DFFFFFF
         const val MODE_INDICATOR_BG = 0xE6181818.toInt()
@@ -3080,6 +4122,10 @@ class MainActivity : Activity() {
 
         /** The smallest size of anything tappable (Android's accessibility guideline). */
         const val TOUCH_TARGET_DP = 48
+
+        /** The tab list's target sizes on phones and on wide windows, where a pointer is the main input (see [tabRowDp]). */
+        const val TAB_ROW_TOUCH_DP = 40
+        const val TAB_ROW_POINTER_DP = 32
         const val ADDRESS_INSET_DP = 6
         const val DRAGGED_TAB_ALPHA = 0.4f
         const val TAB_SWIPE_RED = 0xFFC42B1C.toInt()
@@ -3098,12 +4144,20 @@ class MainActivity : Activity() {
         const val DROP_BOX_FILL_ALPHA = 0x33
         const val GROUP_BADGE_DP = 18
         const val GROUP_DOT_DP = 8
-        const val GROUP_HEADER_MIN_DP = TOUCH_TARGET_DP
         const val GROUP_CHEVRON_DP = 20
         const val GROUP_CHEVRON_RAIL_DP = 16
         const val GROUP_ACCENT_DP = 2
         const val GROUP_ITEMS = 1
         const val GROUP_ACTIONS = 2
+    }
+}
+
+/** A vertical list no wider than [maxWidth] pixels. */
+private class MaxWidthLayout(context: Context, private val maxWidth: Int) : LinearLayout(context) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = View.MeasureSpec.getSize(widthMeasureSpec)
+        val spec = if (width > maxWidth) View.MeasureSpec.makeMeasureSpec(maxWidth, View.MeasureSpec.EXACTLY) else widthMeasureSpec
+        super.onMeasure(spec, heightMeasureSpec)
     }
 }
 
