@@ -159,6 +159,7 @@
     <string name="add_to_group">Add to group</string>
     <string name="new_group">New group</string>
     <string name="remove_from_group">Remove from group</string>
+    <string name="group_new_tab">New tab</string>
     <string name="rename_group">Rename group</string>
     <string name="group_name">Group name</string>
     <string name="collapse_group">Collapse</string>
