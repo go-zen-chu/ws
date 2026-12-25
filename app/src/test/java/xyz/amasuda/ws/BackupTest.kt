@@ -31,7 +31,7 @@ class BackupTest {
     private fun fullBackup() = Backup(
         exportedAt = 1_700_000_000_000,
         appVersion = "0.1.150",
-        settings = AppSettings(desktopMode = false, sidebarWidthDp = 300, historyRetention = HistoryRetention.FOREVER, termuxPlacement = TermuxPlacement.BOTTOM),
+        settings = AppSettings(desktopMode = false, sidebarWidthDp = 300, historyRetention = HistoryRetention.FOREVER, termuxPlacement = TermuxPlacement.BOTTOM, barPosition = BarPosition.TOP),
         keymap = Keymap.DEFAULT.assign(ShortcutAction.SHOW_SHORTCUTS, ctrlK).clear(ShortcutAction.CLOSE_TAB),
         stars = listOf(Star("a", "A", "https://a.example", external = true)),
         sessions = SessionsBackup(
@@ -68,7 +68,7 @@ class BackupTest {
     @Test
     fun ifABackupIsReadItShouldCountEachSection() {
         val b = fullBackup()
-        assertEquals(4, b.count(BackupSection.SETTINGS))
+        assertEquals(5, b.count(BackupSection.SETTINGS))
         assertEquals(2, b.count(BackupSection.SHORTCUTS))
         assertEquals(1, b.count(BackupSection.STARS))
         assertEquals(2, b.count(BackupSection.SESSIONS))

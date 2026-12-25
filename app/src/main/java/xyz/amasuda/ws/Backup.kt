@@ -44,10 +44,11 @@ data class AppSettings(
     val sidebarWidthDp: Int? = null,
     val historyRetention: HistoryRetention? = null,
     val termuxPlacement: TermuxPlacement? = null,
+    val barPosition: BarPosition? = null,
 ) {
     /** How many settings the file sets. */
     val count: Int
-        get() = listOfNotNull(desktopMode, fullscreen, sidebarVisible, sidebarVisibleCompact, sidebarWidthDp, historyRetention, termuxPlacement).size
+        get() = listOfNotNull(desktopMode, fullscreen, sidebarVisible, sidebarVisibleCompact, sidebarWidthDp, historyRetention, termuxPlacement, barPosition).size
 }
 
 /** The sessions in a backup: the one that was open ([current]) and the named ones. */
@@ -137,7 +138,7 @@ class Backup(
          * The file format this app writes and the newest it reads. Any change to what export writes bumps it (see
          * "Backup file versions and validation" in docs/PROJECT.md); files with a higher version are refused.
          */
-        const val VERSION = 2
+        const val VERSION = 3
         const val MIME_TYPE = "application/json"
 
         /** The largest file read; a full history plus large user scripts stays well below it. */
