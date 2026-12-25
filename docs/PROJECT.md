@@ -61,7 +61,7 @@ wide (DeX)                                    compact (phone)
 - **Tab menu**: pin / unpin, add to group (new or existing) / remove from group, tab display, close
 - **Pinned tabs** stay at the top of the list, always show their icon and have no × (Ctrl+W still closes them). They are never grouped, can be reordered among themselves but not mixed with the others; new tabs never land among them. Pinning is saved with the tab in the session
 - **Tab display** (the tab menu → "Tab display"): icon and title (default) / title only / icon only. Icon only narrows the list to a 48dp rail of icons without × (and without resizing). Saved per session (`tabDisplay`), so each workspace can look different
-- **Icons** are the page's favicon, cached per host in `cacheDir/favicons/<host>.png` (`FaviconStore`) so restored, not-yet-loaded tabs have one. Without one, the host's first letter is shown (⌂ for Home)
+- **Icons** are the favicon each tab's own page sent (`TabFavicon`), so tabs on the same host can show different icons. The last icon seen for a host is also cached in `cacheDir/favicons/<host>.png` (`FaviconStore`) as the fallback for restored, not-yet-loaded and new tabs; it never replaces a tab's own icon. Without one, the host's first letter is shown (⌂ for Home)
 - **Tooltips** show the title and URL, since icon-only tabs hide the title
 - **Search tabs** (the magnifier at the top of the tab list or Ctrl+Shift+A): every word must appear in the title or URL, ignoring case. Enter opens the first match
 
@@ -285,7 +285,7 @@ wide (DeX)                                    compact (phone)
 | --- | --- |
 | `MainActivity.kt` | The whole screen: tabs and WebViews, the vertical tab list / home, star and session menus, dialogs, running shortcuts, full screen, other apps |
 | `BrowserTab.kt` | One tab (URL, title, text size, pinned, group, lazily created WebView) |
-| `Tabs.kt` | `TabDisplay` (tab list look), `TabOrder` (pinned-tab rules), `TabSearch`, `Favicons` / `FaviconStore` (per-host favicon cache) |
+| `Tabs.kt` | `TabDisplay` (tab list look), `TabOrder` (pinned-tab rules), `TabSearch`, `Favicons`, `TabFavicon` (a tab's own favicon) / `FaviconStore` (per-host fallback cache) |
 | `TabGroups.kt` | `TabGroup`, `GroupColor` and `GroupColors` (automatic colors), and `TabGroups`: the rows of the tab list, drop targets and where a dropped tab lands, keeping groups together |
 | `Star.kt` | `Star` and `StarStore`, the default stars, migration from the old `sites` |
 | `PageSnapshots.kt` | `PageSnapshots` (snapshot keys, age and size rules, pruning) and `PageSnapshotStore` (JPEGs in the cache directory, written off the main thread) |
@@ -588,3 +588,4 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-12-12 | A collapsed group hides all its tabs, the shown one too (not Chrome's "keep the active tab visible"); its header is highlighted instead and the list scrolls to it | The owner wants a collapsed group to tidy the list away completely. Highlighting the header still tells where the shown page lives |
 | 2026-12-12 | Group headers use a vector chevron (`ic_chevron`, tinted with the text color, rotated for collapsed) instead of the ▾ / ▸ glyphs, and are at least 48dp tall | The 12sp glyphs were too small to read; a drawable renders the same on every device font, and since the whole header toggles the group, its height is the touch target |
 | 2026-12-12 | Check accessibility on every PR with Android Lint (accessibility issues as errors) and Google's ATF run by Robolectric on the JVM over real screens, failing on ATF warnings too; fix to 48dp touch targets everywhere, DeX included | No emulator in CI, and the UI is built in code, so lint alone sees little. ATF on a rendered window covers touch targets, contrast and labels like Lighthouse does for the web. Tab rows grow from 36dp to 48dp (like the group headers) since the same list is used by touch on DeX and phones |
+| 2026-12-25 | Each tab keeps the favicon its own page sent (`TabFavicon`, not saved); the per-host cache is only a fallback for tabs without one. A tab keeps its icon while navigating within a host until the new page sends one, and drops it on leaving the host | Reading every tab's icon from the per-host cache made one tab's new icon replace every other tab's on that host. Keeping the icon within a host avoids a letter-badge flash on each page load |

@@ -994,7 +994,7 @@ class MainActivity : Activity() {
 
     /** The tab's favicon, or a letter badge until the page has sent one. */
     private fun tabIcon(tab: BrowserTab): View {
-        val icon = faviconStore.load(tab.url)
+        val icon = tab.favicon.shown(tab.url, faviconStore)
         if (icon != null) {
             return ImageView(this).apply {
                 setImageBitmap(icon)
@@ -1642,7 +1642,10 @@ class MainActivity : Activity() {
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-            if (url != null) tab.url = url
+            if (url != null) {
+                tab.url = url
+                tab.favicon.navigated(url)
+            }
             tab.inputMode = null
             tab.userScripts?.newPage()
             if (tab === activeTab) {
@@ -1700,7 +1703,7 @@ class MainActivity : Activity() {
         }
 
         override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
-            if (icon != null && faviconStore.save(view.url ?: tab.url, icon)) renderTabs()
+            if (icon != null && tab.favicon.receive(view.url ?: tab.url, icon, faviconStore)) renderTabs()
         }
 
         override fun onProgressChanged(view: WebView, newProgress: Int) {

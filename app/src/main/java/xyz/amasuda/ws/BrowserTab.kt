@@ -1,5 +1,6 @@
 package xyz.amasuda.ws
 
+import android.graphics.Bitmap
 import android.view.View
 import android.webkit.WebView
 
@@ -24,6 +25,9 @@ class BrowserTab(
      * e.g. when the script is off there. Not saved.
      */
     var inputMode: InputMode? = null
+
+    /** The favicon this tab's page sent, kept apart from other tabs on the same host. */
+    val favicon = TabFavicon<Bitmap>(Bitmap::sameAs)
 
     /** A tab with nothing loaded shows the home screen. */
     val isHome: Boolean get() = webView == null && url.isBlank()
