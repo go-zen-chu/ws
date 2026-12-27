@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#FF0E639C</color>
+    <!-- Home screen widget colors, the same as Palette (BG, INPUT, TEXT, MUTED, ACCENT_STRONG). -->
+    <color name="widget_background">#FF1E1E1E</color>
+    <color name="widget_card">#FF3C3C3C</color>
+    <color name="widget_text">#FFCCCCCC</color>
+    <color name="widget_muted">#FFB0B0B0</color>
+    <color name="widget_heading">#FF2F8FE0</color>
 </resources>

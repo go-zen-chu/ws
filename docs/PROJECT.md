@@ -275,6 +275,14 @@ The backup feature is new, so no older formats are kept: version 2 is the oldest
 - The `sites` saved by older versions are moved to `stars` once on load: the old Claude / Gemini defaults are dropped and the new defaults are added at the top (`Star.migrateFromSites`)
 - Sites that misbehave in a WebView are fixed by injecting CSS (`PageFixes`). For now only GitHub's code view: a transparent `<textarea>` (`#read-only-cursor-text-area`) over the code turns a drag into a text selection so the code cannot scroll, so `pointer-events: none` lets touches through to the code lines underneath (code can still be selected with a long-press or a mouse drag)
 
+### Home screen widget
+
+- A page can be shown on a home screen widget: on the page, turn on ⋮ → "Home screen widget" (a checkable item with the widgets icon). Turning it off deletes the page's saved content
+- Each time the page loads in ws (visit, reload, SPA navigation onto it), ws reads it 1.5 s and 5 s after loading, and once more when the app goes to the background, and saves what it found. The widget shows that content and when it was saved. There is no background fetching and no token: only what the page showed while the user had it open
+- Content is drawn with ordinary widget parts (a title, the save time and a list), never a picture of the page. Board columns show as a heading with the column's counter, followed by its cards
+- Extractors (`PageExtractor`) read the DOM with a script and return JSON that Kotlin validates and bounds (`PageDigest.bounded`: one line per text, at most 160 characters, 50 items per section, 20 sections, 200 items). `GitHubProjectExtractor` reads GitHub Projects boards (columns, counters, card titles); a page it cannot read (table view, changed DOM) falls back to `GenericExtractor` (title, headings, list items and table rows of the main content)
+- Several widgets can be placed; each picks one widget page when added (and again with the launcher's reconfigure on Android 12+). Tapping a widget opens ws on that page: it switches to a tab already showing it (ignoring a trailing slash and the fragment), otherwise opens it in a new tab
+
 ### Opening links in a new tab
 
 | Action | Result |
@@ -375,6 +383,12 @@ The backup feature is new, so no older formats are kept: version 2 is the oldest
 | `Web.kt` | `UrlInput` (address bar input → URL), `UserAgent` (desktop UA), `LinkClicks` (Ctrl+click / middle-click), `PageFixes` (per-site CSS fixes), constants |
 | `TermuxPlacement.kt` | `WindowBounds` and `TermuxPlacement` (the "Open Termux at" setting and the launch bounds it gives in a DeX window) |
 | `BarPosition.kt` | `BarPosition` (the "Browser bar" setting: the order of the toolbar, progress bar and content, and where the address bar suggestions open) |
+| `PageDigest.kt` | `PageDigest` / `DigestSection` / `DigestKind` (a page's content as widget text, with the size limits) and `WidgetSnapshot` (the saved form with page and time, strict decoding) |
+| `PageExtractors.kt` | `PageExtractor` (script + parser), `GenericExtractor`, `GitHubProjectExtractor`, `PageExtractors.DEFAULT` and `DigestCapture` (tries a page's extractors in turn) |
+| `WidgetPages.kt` | `WidgetPage` / `WidgetPages` (which URLs can be widget pages, matching, the stored list), `WidgetRouting` (switch to the tab or open a new one on a tap), `WidgetPageStore` (pages and widget bindings) and `WidgetSnapshotStore` (saved content files) |
+| `PageWidget.kt` | `PageWidgetProvider`, `PageWidgets` (draws a widget with `RemoteViews`, the tap intents), `PageWidgetService` / `PageWidgetRowsFactory` (the list rows) and `WidgetRows` (digest → rows) |
+| `WidgetConfigActivity.kt` | Picks the widget page a newly placed widget shows |
+| `res/layout/widget_*.xml`, `res/xml/page_widget_info.xml` | The widget's layouts and provider info (RemoteViews need XML layouts) |
 | `Ui.kt` | Colors (`Palette`) and `dp()`, `SidebarWidth` (sidebar width range and which bound a width has reached), `SidebarEdge` (the strip that grabs the edge) |
 | `res/values/strings.xml` / `res/values-ja/strings.xml` | UI text in English (default) / Japanese |
 
@@ -392,9 +406,13 @@ The backup feature is new, so no older formats are kept: version 2 is the oldest
 | `history_retention` | How long the browsing history is kept: a `HistoryRetention` name (`WEEK`, `MONTH`, `TWO_MONTHS`, `THREE_MONTHS`, `FOREVER`). Missing means `TWO_MONTHS` (60 days) |
 | `termux_placement` | Where Termux opens in a DeX window: a `TermuxPlacement` name (`RIGHT`, `BOTTOM`). Missing means `RIGHT` |
 | `bar_position` | Where the browser bar sits: a `BarPosition` name (`TOP`, `BOTTOM`). Missing means `BOTTOM` |
+| `widget_pages` | Array of widget pages `{"url", "title"}`, newest first, at most 50 |
+| `widget_bindings` | Which page each placed widget shows: `{"<appWidgetId>": "<url>"}` |
 
 Favicons are not in SharedPreferences: they are PNGs in `cacheDir/favicons/` (one per host), which Android may clear at any time; they come back on the next visit.
 Page snapshots are JPEGs in `cacheDir/snapshots/`, named by the SHA-256 of the URL; the file time is the capture time.
+
+Widget page contents are `filesDir/widgets/<SHA-256 of the URL without fragment and trailing slash>.json`: `{"version": 1, "url", "savedAt", "title", "kind": "OUTLINE" | "BOARD", "sections": [{"heading", "items": [text…], "count"}]}` (`count` only when the page showed one). Written to a `.tmp` and renamed; decoded strictly and bounded again on read.
 
 The browsing history is `filesDir/history.json`: an array of visits `{"id", "url", "title", "time"}`, newest first. It is read on first use and written on its own thread 3 s after a change (at once when the app goes to the background), to a `.tmp` that is then renamed.
 
@@ -412,6 +430,7 @@ User scripts are not in SharedPreferences either, since they and their `@require
 - **Vim keys**: the built-in script (`@run-at document-start`) adds a capture-phase `keydown` listener on `window`, draws hints, the find bar and the help in closed shadow roots (so page CSS does not touch them) and reports the mode through `WS.setMode` → `UserScriptBridge.setMode` → `TabScriptHost.setMode` → `BrowserTab.inputMode` and the pill. Tab keys call `WS.run` → `UserScriptBridge.run`, which checks the grant and the allowed actions, then `TabScriptHost.isUserTyping()` (visible tab, key pressed within 1.5 s) before `perform(action)`
 - **Sidebar**: `body` (a FrameLayout) stacks the content, the scrim (compact only) and the sidebar. On wide the content's left margin is the sidebar width. The margin is applied by reassigning the LayoutParams (only mutating `marginStart` is not re-resolved after the first layout, which left a blank strip when the sidebar was hidden)
 - **App pages**: `activate` shows `pageScroll` (over the web area, like `home`) for a tab whose `BrowserTab.page` is set and draws it with `renderPage`; such a tab never gets a WebView. `refreshPage` redraws the shown page after its data changes (shortcuts, scripts, history cleared), keeping the scroll position
+- **Home screen widgets**: `onPageFinished` / `doUpdateVisitedHistory` → `scheduleWidgetCapture` posts captures (token: the tab, so a new load replaces pending ones) when the URL is a widget page; `captureWidget` runs `DigestCapture` through `evaluateJavascript`, then saves the `WidgetSnapshot` on `snapshotIo` and calls `PageWidgets.refresh`, which redraws the bound widgets and notifies their lists. A widget's tap opens `MainActivity` with `PageWidgets.ACTION_OPEN_PAGE` and the URL as data; `handleIntent` → `openWidgetPage` checks it is http(s) and follows `WidgetRouting.target`
 - **Renderer crash**: `onRenderProcessGone` destroys that tab's WebView and recreates it when the tab is shown again
 - **Page snapshots**: `onStop` → `saveSnapshot()` draws the shown WebView (shifted by its scroll position) into a bitmap that `PageSnapshotStore` writes on a background thread. When `activate` creates a WebView, `coverWithSnapshot` puts the stored picture in an `ImageView` above it (`BrowserTab.snapshot`); `onPageFinished` → `postVisualStateCallback` removes it once the new page is drawn
 - **Other apps**: the external browser and Termux open in an adjacent window with `FLAG_ACTIVITY_LAUNCH_ADJACENT`. When ws is a freeform window (DeX; detected from the configuration's windowing mode or Samsung's `semDesktopModeEnabled`) and the menu's "Open Termux at" is "Bottom half", Termux instead opens with `ActivityOptions.setLaunchBounds` over the bottom half of ws's window (`TermuxPlacement.launchBounds`); ws's own window is not resized, since apps cannot resize their freeform window. Phone split screen ignores the setting: Android picks the side. `intent://` URLs lose their component / selector and are limited to BROWSABLE
@@ -509,6 +528,8 @@ scripts/install.sh release      # install the latest GitHub Release as ws
 - [ ] App pages: do Settings, History and User scripts read well on the phone and on DeX (switches, radio buttons, the shortcut table)? Does Ctrl+, reach ws on DeX, and is losing VS Code's Settings key on github.dev acceptable?
 - [ ] Browsing history: are GitHub's SPA navigations and sign-in redirects recorded once each, with the right titles? Does Ctrl+H reach ws on DeX, and is losing VS Code's Replace (Ctrl+H) on github.dev acceptable?
 
+- [ ] Home screen widget: on a GitHub Projects board, do the columns and card titles show (the DOM selectors are guesses until checked; boards draw only the cards on screen, so long columns may list fewer cards than the counter)? Does a widget on a phone launcher and on DeX update after visiting the page, and does tapping it switch to the open tab or open a new one? Does the configure screen appear when placing it?
+
 ### DeX / app usability
 
 - [ ] A dedicated shortcut settings screen (search, per-action descriptions, list of conflicts)
@@ -518,6 +539,7 @@ scripts/install.sh release      # install the latest GitHub Release as ws
 - [ ] Open image links (avatars etc.) in a new tab from the long-press menu (only text links today)
 - [ ] Suggest stars in the address bar too
 - [ ] Switching tabs on compact (swipe or a tab overview)
+- [ ] Home screen widget: include widget pages in the backup (needs a backup version bump); board columns side by side on wide widgets; offer "Add to home screen" (`requestPinAppWidget`) when turning a page on
 - [ ] Find in page (Ctrl+F clashes with github.dev; needs thought)
 - [ ] Mouse back / forward buttons
 
@@ -695,3 +717,4 @@ References: [Android Developers FAQ](https://developer.android.com/developer-ver
 | 2026-12-25 | Pin per-tab favicons with a Robolectric test from `onReceivedIcon` to the tab rows (`TabFaviconScreenTest`), next to the `TabFavicon` unit tests; no instrumented test | A helper-only test would still pass if `tabIcon()` went back to the per-host cache; driving the real activity catches that (checked by reverting it locally). CI already runs `testReleaseUnitTest` on every PR, and there is no emulator in CI, so a JVM test is the one that actually guards PRs |
 | 2026-12-25 | The browser bar can sit at the top or the bottom (Settings → Display → "Browser bar", radio buttons with icons on one row), bottom by default; the toolbar and progress bar move around the content without re-creating it, and the backup format goes to version 3 for `settings.barPosition` | The owner asked for a bottom bar by default; it is in thumb reach on a phone and next to the keyboard. Moving only the bar keeps the WebViews attached so pages are not disturbed. Suggestions are placed by hand (`BarPosition.suggestionPlacement`) because `showAsDropDown` alone would squeeze a long list above a bottom bar. Any export change bumps the version (see 2026-12-14) |
 | 2026-12-25 | On phones, Back and Forward lead the menu ⋮ as one-tap items (greyed out with nowhere to go); "Back to…" / "Forward to…" follow only when more than one page is that way. The toolbar keeps ← / → hidden | The phone toolbar had no ← / →, and the menu offered only the two-level "Back to…" / "Forward to…" lists, so going back or forward was easy to miss, and forward had no gesture. Two more 48dp buttons would leave the address only ~60dp on a 360dp phone, so the menu (as in Chrome) is the compact place |
+| 2026-12-27 | A home screen widget shows a chosen page's content as native widget parts, saved only when the page loads in ws (no background fetching, no tokens). Pages are turned on per URL from ⋮ (checkable item with an icon); extractors (script reading the DOM + Kotlin parser that validates and bounds the result) sit behind `PageExtractor`, with a GitHub Projects board extractor and a generic fallback. Widgets use `RemoteViews` with a `RemoteViewsService` list (XML layouts, the only XML UI in the app); a tap switches to an open tab or opens a new one | The owner wants a project kanban visible on the home screen without giving ws credentials. Reading what the user already sees keeps it token-free; text parts stay readable at any widget size, unlike a screenshot. Glance would add dependencies, and `RemoteCollectionItems` needs API 31 (minSdk 29), so the classic service is used. Parsing and limits live in Kotlin so they are unit-tested and a hostile page cannot overfill storage |
