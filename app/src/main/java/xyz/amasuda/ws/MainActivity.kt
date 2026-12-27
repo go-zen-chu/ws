@@ -34,6 +34,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.os.SystemClock
 import android.text.Editable
@@ -126,6 +128,12 @@ class MainActivity : Activity() {
     private lateinit var httpFetcher: HttpFetcher
     private lateinit var historyIo: ScheduledExecutorService
     private lateinit var historyStore: HistoryStore
+    private lateinit var widgetPageStore: WidgetPageStore
+    private lateinit var widgetSnapshotStore: WidgetSnapshotStore
+    private val digestCapture = DigestCapture(PageExtractors.DEFAULT)
+
+    /** Runs the delayed widget captures; each tab's are posted with the tab as the token so a new load replaces them. */
+    private val widgetHandler = Handler(Looper.getMainLooper())
 
     /** Network and file work for user scripts (installing, GM_xmlhttpRequest). */
     private val io: ExecutorService = Executors.newFixedThreadPool(IO_THREADS)
@@ -236,6 +244,8 @@ class MainActivity : Activity() {
         snapshotStore = PageSnapshotStore(this, snapshotIo)
         historyIo = Executors.newSingleThreadScheduledExecutor()
         historyStore = HistoryStore(File(filesDir, HISTORY_FILE), historyIo, System::currentTimeMillis, historyRetention())
+        widgetPageStore = WidgetPageStore(prefs)
+        widgetSnapshotStore = PageWidgets.snapshotStore(this)
         keymap = keymapStore.load()
         val webViewUserAgent = defaultUserAgent
         httpFetcher = UrlConnectionFetcher(WebViewCookieJar()) { userAgent() ?: webViewUserAgent }
@@ -293,6 +303,7 @@ class MainActivity : Activity() {
     override fun onStop() {
         persist()
         saveSnapshot()
+        activeTab?.let { captureWidget(it) }
         CookieManager.getInstance().flush()
         historyStore.flush()
         tabs.forEach { it.webView?.onPause() }
@@ -301,6 +312,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         keyboardWatcher.stop()
+        widgetHandler.removeCallbacksAndMessages(null)
         tabs.forEach { destroyWebView(it) }
         io.shutdownNow()
         snapshotIo.shutdown()
@@ -2107,6 +2119,7 @@ class MainActivity : Activity() {
             }
             if (tab === activeTab) updateAddress()
             applyPageFixes(view, url)
+            scheduleWidgetCapture(tab, url)
             persist()
         }
 
@@ -2119,6 +2132,7 @@ class MainActivity : Activity() {
             if (url != null) historyStore.retitle(tab, url, view.title.orEmpty())
             applyPageFixes(view, url)
             runUserScripts(tab, view, url, RunAt.entries.toSet())
+            scheduleWidgetCapture(tab, url)
             persist()
             // Wait until the loaded page is actually drawn, so the snapshot never gives way to a blank page.
             if (tab.snapshot != null) {
@@ -3159,6 +3173,61 @@ class MainActivity : Activity() {
         refreshPage()
     }
 
+    // ---- Home screen widgets ----------------------------------------------------------
+
+    /** Turns the home screen widget on or off for [tab]'s page; turning it on saves the page's content at once. */
+    private fun toggleWidgetPage(tab: BrowserTab) {
+        val url = tab.url
+        if (widgetPageStore.toggle(url, tab.title)) {
+            toast(getString(R.string.widget_page_on))
+            captureWidget(tab)
+        } else {
+            toast(getString(R.string.widget_page_off))
+            snapshotIo.execute {
+                widgetSnapshotStore.delete(url)
+                PageWidgets.refresh(applicationContext, url)
+            }
+        }
+    }
+
+    /** Saves a widget page's content a few times after it loads, since pages such as GitHub's draw it after loading. */
+    private fun scheduleWidgetCapture(tab: BrowserTab, url: String?) {
+        if (url == null || !widgetPageStore.isWidgetPage(url)) return
+        widgetHandler.removeCallbacksAndMessages(tab)
+        WIDGET_CAPTURE_DELAYS_MS.forEach { delay -> widgetHandler.postDelayed({ captureWidget(tab) }, tab, delay) }
+    }
+
+    /** Reads what [tab]'s page shows now and saves it for the widgets, when the page is a widget page. */
+    private fun captureWidget(tab: BrowserTab) {
+        val view = tab.webView ?: return
+        val url = view.url ?: return
+        if (tabs.none { it === tab } || !widgetPageStore.isWidgetPage(url)) return
+        digestCapture.capture(url, { script, result -> view.evaluateJavascript(script) { result(it) } }) { digest ->
+            if (digest == null || tab.webView !== view) return@capture
+            val snapshot = WidgetSnapshot(url, System.currentTimeMillis(), digest)
+            // The executor is shut down with the activity; a capture that finishes after that is simply dropped.
+            runCatching {
+                snapshotIo.execute {
+                    runCatching { widgetSnapshotStore.save(snapshot) }
+                    PageWidgets.refresh(applicationContext, url)
+                }
+            }
+        }
+    }
+
+    /** Opens a tapped widget's page: switches to a tab already showing it, otherwise opens it in a new tab. */
+    private fun openWidgetPage(url: String?) {
+        if (url == null || !WidgetPages.isEligible(url)) return
+        hideSuggestions()
+        when (val target = WidgetRouting.target(url, tabs.map { it.url }, activeIndex)) {
+            is PageTarget.Switch -> selectTab(target.index)
+            else -> {
+                closeSidebarIfCompact()
+                newTab(url)
+            }
+        }
+    }
+
     // ---- Page snapshots ---------------------------------------------------------------
 
     /** Keeps a picture of the page in view, so it shows at once if Android ends the app in the background. */
@@ -3714,6 +3783,7 @@ class MainActivity : Activity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        if (intent?.action == PageWidgets.ACTION_OPEN_PAGE) return openWidgetPage(intent.dataString)
         if (intent?.action != Intent.ACTION_SEND) return
         val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
         val match = Patterns.WEB_URL.matcher(text)
@@ -3744,6 +3814,10 @@ class MainActivity : Activity() {
             activeTab?.let { copyToClipboard(it.url) }
             true
         }
+        val widgetable = onPage && activeTab?.let { WidgetPages.isEligible(it.url) } == true
+        menu.add(getString(R.string.widget_page)).setEnabled(widgetable).setIcon(R.drawable.ic_widgets)
+            .setCheckable(true).setChecked(widgetable && activeTab?.let { widgetPageStore.isWidgetPage(it.url) } == true)
+            .setOnMenuItemClickListener { activeTab?.let { toggleWidgetPage(it) }; true }
         val zoom = activeTab?.textZoom ?: TextZoom.DEFAULT
         menu.addSubMenu(getString(R.string.text_size_menu, zoom)).apply {
             item.setIcon(R.drawable.ic_text_size)
@@ -4107,6 +4181,9 @@ class MainActivity : Activity() {
         const val HOUR_MS = 60L * 60 * 1000
         const val BUILTIN_SCRIPT_DIR = "userscripts"
         const val IO_THREADS = 4
+
+        /** When a loaded widget page is read again: soon, and once more after slower pages have drawn their content. */
+        val WIDGET_CAPTURE_DELAYS_MS = listOf(1_500L, 5_000L)
         val EARLY_RUN_AT = setOf(RunAt.DOCUMENT_START, RunAt.DOCUMENT_END)
         const val MAX_CLOSED_TABS = 25
         const val BACKUP_PROBLEMS_SHOWN = 10
