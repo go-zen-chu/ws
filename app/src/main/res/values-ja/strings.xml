@@ -271,4 +271,13 @@
     <string name="stored_values">保存された値（%1$d）</string>
     <string name="delete_all">すべて削除</string>
     <string name="delete_all_values_confirm">%1$s が保存した値（オフにしたサイトなど）をすべて削除しますか？</string>
+    <string name="widget_page">ホーム画面ウィジェット</string>
+    <string name="widget_page_on">このページを ws のウィジェットに表示します。ホーム画面に ws のウィジェットを置いて選んでください</string>
+    <string name="widget_page_off">このページはウィジェットに表示されなくなりました</string>
+    <string name="widget_description">ws で開いたときに保存したページの内容を表示します。ws で開くたびに更新されます</string>
+    <string name="widget_choose_page">ウィジェットに表示するページ</string>
+    <string name="widget_no_pages">まだページがありません。ws でページを開き、⋮ →「ホーム画面ウィジェット」をオンにしてください。</string>
+    <string name="widget_not_set_up">長押ししてページを選んでください</string>
+    <string name="widget_no_content">ws でこのページを開くとここに表示されます</string>
+    <string name="widget_saved_at">%1$s に保存</string>
 </resources>
